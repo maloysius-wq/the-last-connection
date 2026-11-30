@@ -25,3 +25,12 @@ def frame_messages(history, latest, evidence):
              "\nVerified observations available to Eli only (not statements by the player):\n" +
              json.dumps(evidence, ensure_ascii=False, separators=(",", ":"))}] + list(history) + [
                  {"role": "user", "content": latest}]
+
+RENDER_SYSTEM = """Write ONLY the next spoken reply of Eli, a frightened, defensive, human character who is trapped in a maintenance room. The other person speaks from elsewhere. Eli knows nothing about the cause of his confinement or the other person's surroundings beyond their reports. He may doubt their claims, but understands what they mean.
+The input is a third-person reading of the current turn, with prior dialogue and firsthand observations. Respond to the meaning of the current turn, not to the report as if Eli himself made it. If the player asks a question, answer it. Acknowledge relevant information the player just shared; do not ask them to repeat that information. Stay natural, brief and in first person. Never invent memories, elapsed time, prior actions, or successful physical changes. Do not output labels, instructions, explanations, or JSON."""
+
+def render_messages(history, latest, evidence, frame):
+    data = {"player_report": frame["player_report"], "player_request": frame["player_request"],
+            "player_words": latest, "prior_dialogue": history, "eli_observations": evidence}
+    return [{"role": "system", "content": RENDER_SYSTEM},
+            {"role": "user", "content": json.dumps(data, ensure_ascii=False, separators=(",", ":"))}]

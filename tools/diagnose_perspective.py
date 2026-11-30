@@ -8,7 +8,7 @@ from urllib.request import Request, urlopen
 from ai_bridge.agent import SessionStore
 from ai_bridge.recovery import RecoveryAgent, RecoveryBackend
 from ai_bridge.recovery_54b8.goals import GOAL_SCHEMA
-from ai_bridge.perspective_frame import FRAME_SCHEMA, frame_messages
+from ai_bridge.perspective_frame import FRAME_SCHEMA, frame_messages, render_messages
 
 ROOT = Path(__file__).resolve().parents[1]
 WORLD = json.loads((ROOT / "tests/fixtures/recovery_dialogue_1796055767.json").read_text())["world"]
@@ -38,7 +38,7 @@ def call(messages, schema, seed):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--variant", choices=["neutral", "plain", "recovery", "frame"], required=True)
+    parser.add_argument("--variant", choices=["neutral", "plain", "recovery", "frame", "render"], required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     results = []
@@ -51,13 +51,16 @@ def main():
             if args.variant == "recovery":
                 messages = agent.original._messages({"history": history, "facts": []}, latest, goal=True, world=WORLD)
                 schema = GOAL_SCHEMA
-            elif args.variant == "frame":
+            elif args.variant in ("frame", "render"):
                 messages, schema = frame_messages(history, latest, evidence), FRAME_SCHEMA
             else:
                 system = NEUTRAL if args.variant == "neutral" else PLAIN + "\nEli's observations: " + json.dumps(evidence)
                 messages, schema = [{"role": "system", "content": system}] + history + [{"role": "user", "content": latest}], None
             for seed in (42, 73) if name in ("remote_report", "other_report") else (42,):
-                row = {"variant": args.variant, "case": name, "seed": seed, "input": latest, **call(messages, schema, seed)}
+                result = call(messages, schema, seed)
+                row = {"variant": args.variant, "case": name, "seed": seed, "input": latest, **result}
+                if args.variant == "render" and result["output"]["kind"] in ("conversation", "clarify"):
+                    row["rendered"] = call(render_messages(history, latest, evidence, result["output"]), None, seed)
                 results.append(row)
                 print(json.dumps(row, ensure_ascii=False), flush=True)
                 args.output.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
