@@ -1057,11 +1057,18 @@ class Agent:
         # Retain long-term confirmed observations separately from a small chat window.
         history = [clean for turn in state.get("history", [])[-12:]
                    if (clean := self._clean_turn(turn)) is not None]
+        # Outcomes are persisted before speech. Exclude the current receipt
+        # from historical observations without mutating the saved engine facts.
+        historical_facts = state.get("facts", [])
+        if verified_turn_receipt is not None:
+            step_count = len(verified_turn_receipt.get("verified_steps_this_turn", []))
+            if step_count:
+                historical_facts = historical_facts[:-step_count]
         facts = [{"action": fact.get("action", ""), "target": fact.get("target", ""),
                   "success": fact.get("success") is True,
                   "description": str(fact.get("description", ""))[:400],
                   "entered_code": fact.get("entered_code", "")}
-                 for fact in state.get("facts", [])[-6:] if isinstance(fact, dict)]
+                 for fact in historical_facts[-6:] if isinstance(fact, dict)]
         system_context = (self.goal_system if goal else
                           self.semantic_system if semantic else
                           self.conversation_system if dialogue else self.system)
@@ -1071,7 +1078,7 @@ class Agent:
             has_door_attempt = any(
                 fact.get("action") in ("use", "enter_code") and
                 fact.get("target") in ("exit_door", "keypad")
-                for fact in state.get("facts", []) if isinstance(fact, dict)
+                for fact in historical_facts if isinstance(fact, dict)
             )
             perspective = {
                 "you_are": ("Eli has physically EXITED the maintenance room and is "
@@ -1101,7 +1108,7 @@ class Agent:
                 },
                 "your_current_room": self._perceived_world(world),
                 "verified_action_memory": self._confirmed_event_ledger(
-                    state.get("facts", [])),
+                    historical_facts),
             }
             if goal:
                 # Context is derived from ENGINE facts, never from invented

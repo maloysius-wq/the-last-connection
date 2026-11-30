@@ -66,7 +66,12 @@ class ChronologyRegressions(unittest.TestCase):
         self.assertIn('"prior_confirmed_operations_on_this_object":[]', request)
         self.assertIn('"is_this_first_attempt_of_this_operation":true', request)
         system = self.backend.inputs[0][0]["content"]
-        self.assertIn('"action":"inspect","target":"breaker_box","attempts":1', system)
+        self.assertIn('"operation_counts":[]', system)
+        self.assertNotIn('"action":"inspect","target":"breaker_box","attempts":1', system)
+        self.assertEqual(self.agent._confirmed_event_ledger(
+            self.store.load("memory_first")["facts"])["operation_counts"],
+            [{"action": "inspect", "target": "breaker_box",
+              "attempts": 1, "successes": 1}])
 
     def test_second_check_has_real_provenance_not_just_an_observation(self):
         room = world()

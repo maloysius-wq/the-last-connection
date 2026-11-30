@@ -37,6 +37,25 @@ class TestAgent(unittest.TestCase):
         self.assertEqual(decision.action, "wait")
         self.assertEqual(len(self.store.load("test")["facts"]), 1)
 
+    def test_outcome_receipt_is_not_historical_memory(self):
+        prior = {"action": "take", "target": "flashlight", "success": True,
+                 "description": "Unique prior pickup observation"}
+        current = {"action": "use", "target": "breaker", "success": True,
+                   "description": "Unique current breaker observation"}
+        state = self.store.load("test")
+        state["facts"] = [prior, current]
+        receipt = {"verified_steps_this_turn": [current]}
+        system = self.agent._messages(
+            state, "React", dialogue=True, world=WORLD,
+            verified_turn_receipt=receipt)[0]["content"]
+        history, current_turn = system.split("VERIFIED THIS-TURN PHYSICAL RECEIPT")
+        self.assertIn("Unique prior pickup observation", history)
+        self.assertNotIn("Unique current breaker observation", history)
+        self.assertIn("Unique current breaker observation", current_turn)
+        self.assertEqual(state["facts"], [prior, current])
+        ordinary = self.agent._messages(state, "Hello", dialogue=True, world=WORLD)[0]["content"]
+        self.assertIn("Unique current breaker observation", ordinary)
+
     def test_hallucinated_target_blocked(self):
         response = Agent._decision({"speech": "I found it!", "action": "take", "target": "hidden_key"}, WORLD)
         self.assertEqual(response.action, "wait")
