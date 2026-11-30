@@ -180,7 +180,7 @@ func _construct_room() -> void:
         held_flashlight.name = "HeldFlashlight"
         eli_visual.hand_socket.add_child(held_flashlight)
         room_art.detail_flashlight(held_flashlight)
-        # The model is scaled to adult height, but the flashlight keeps its
+        # The visual parent is scaled by 10%, but the flashlight keeps its
         # original world size rather than growing with the skeleton.
         held_flashlight.scale = Vector3.ONE / eli_visual.model_scale_factor
         held_flashlight.position = Vector3(0.0, 0.025, 0.0) / eli_visual.model_scale_factor
