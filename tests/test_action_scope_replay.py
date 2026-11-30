@@ -46,7 +46,7 @@ class ActionScopeReplayTests(unittest.TestCase):
             baseline = RecoveryAgent(RecoveryBackend(), store, PERSONA)
             candidate = ReferenceScopeCandidate(RecoveryBackend(), store, PERSONA)
             self.assertEqual(candidate.original.goal_system,
-                             baseline.original.goal_system + "\\n" + REFERENCE_SCOPE_INSTRUCTIONS)
+                             baseline.original.goal_system + "\n" + REFERENCE_SCOPE_INSTRUCTIONS)
             self.assertEqual(candidate.conversation_system, baseline.conversation_system)
             with self.assertRaises(ValueError):
                 ReferenceScopeCandidate(RecoveryBackend(exact_context=True), store, PERSONA)
