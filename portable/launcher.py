@@ -110,6 +110,21 @@ def _ready(url: str) -> bool:
         return False
 
 
+def build_dialogue_backend(config: dict) -> LlamaCppBackend:
+    """Default to the pre-optimization canonical, non-streaming request.
+
+    Old settings cannot silently reactivate the performance experiment.
+    Explicit opt-in remains available for a later controlled comparison.
+    """
+    if config.get("dialogue_profile") != "experimental":
+        return LlamaCppBackend()
+    return LlamaCppBackend(
+        compact=config.get("compact_dialogue", False) is True,
+        canonical_streaming=True,
+        streaming=config.get("stream_dialogue", True) is not False,
+        cache_reuse=64 if config.get("reuse_prompt_chunks", True) is not False else 0)
+
+
 def warm_dialogue(messages=None) -> dict:
     """Exercise actual local token generation, never a player/session turn."""
     started = time.monotonic()
@@ -403,21 +418,24 @@ def main() -> int:
         # llama.cpp's own load-time warmup does not necessarily exercise
         # the chat endpoint. Generate a tiny discarded completion first.
         loading_notice("Warming up dialogue and prompt cache...")
-        # Prefer explicit semantic field names for the current small GGUF.
-        # Keep compact output as an explicit comparison option only.
-        backend = LlamaCppBackend(compact=config.get("compact_dialogue", False) is True,
-                                  canonical_streaming=True,
-                                  streaming=config.get("stream_dialogue", True) is not False,
-                                  cache_reuse=64 if config.get("reuse_prompt_chunks", True) is not False else 0)
+        # Quality first: use the pre-compression request path by default.
+        backend = build_dialogue_backend(config)
+        experimental_dialogue = config.get("dialogue_profile") == "experimental"
+        dialogue_profile = "experimental" if experimental_dialogue else "quality_baseline"
         agent = Agent(backend, SessionStore(saves / "sessions"),
                       resource_directory() / "data" / "characters" / "eli.json")
         dialogue_warmup = {"status": "skipped"}
         if config.get("dialogue_warmup", True) is not False:
             warm_result = {}
             def run_warmup():
-                messages = agent._messages({}, "Reply with one word: ready.",
-                                           goal=True, world={"objects": {}})
-                warm_result.update(warm_dialogue(backend.prepare_goal_messages(messages)))
+                if experimental_dialogue:
+                    messages = agent._messages({}, "Reply with one word: ready.",
+                                               goal=True, world={"objects": {}})
+                    warm_result.update(warm_dialogue(backend.prepare_goal_messages(messages)))
+                else:
+                    # Match the old short, uncached startup probe; no production
+                    # context priming, explicit KV shifts or speculative speech.
+                    warm_result.update(warm_dialogue())
             worker = threading.Thread(target=run_warmup, daemon=True)
             worker.start()
             while worker.is_alive():
@@ -425,6 +443,7 @@ def main() -> int:
                     splash.update()
                 worker.join(timeout=0.05)
             dialogue_warmup = warm_result or {"status": "failed"}
+        model_log.write("\n[The Last Connection] Dialogue profile: " + dialogue_profile + "\n")
         model_log.write("\n[The Last Connection] Dialogue warmup: " + json.dumps(dialogue_warmup) + "\n")
         model_log.flush()
         if server_proc.poll() is not None:
@@ -435,6 +454,7 @@ def main() -> int:
         model_log.write("\n[The Last Connection] Voice startup: " + json.dumps(voice_report) + "\n")
         model_log.flush()
         (logs / "runtime-status.json").write_text(json.dumps({
+            "dialogue_profile": dialogue_profile,
             "dialogue_warmup": dialogue_warmup,
             "voice_warmup": voice_report,
             "acceleration": acceleration,
