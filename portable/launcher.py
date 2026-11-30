@@ -19,7 +19,7 @@ import time
 from urllib import request, error
 
 from ai_bridge.agent import Agent, LlamaCppBackend, SessionStore
-from ai_bridge.recovery import RecoveryAgent, RecoveryBackend, RECOVERY_PROFILE
+from ai_bridge.recovery import RecoveryAgent, RecoveryBackend
 from ai_bridge.server import create_handler
 from ai_bridge.voice import LocalVoiceService, VoiceError, VoiceUnavailable, resolve_voice_engine
 from portable.supervisor import ModelSupervisor, exit_status, stop_child
@@ -116,7 +116,7 @@ def _ready(url: str) -> bool:
 
 
 def build_dialogue_backend(config: dict) -> LlamaCppBackend:
-    """Use the pinned November 23 model implementation by default.
+    """Use the recovered November 23 planner with firsthand knowledge by default.
 
     Older profiles remain explicitly selectable for controlled local comparison.
     """
@@ -126,7 +126,7 @@ def build_dialogue_backend(config: dict) -> LlamaCppBackend:
     if profile == "quality_baseline":
         return LlamaCppBackend()
     if profile != "experimental":
-        return RecoveryBackend()
+        return RecoveryBackend(exact_context=profile == "nov23_exact")
     return LlamaCppBackend(
         compact=config.get("compact_dialogue", False) is True,
         canonical_streaming=True,
@@ -435,7 +435,7 @@ def main() -> int:
         # Quality first: use the pre-compression request path by default.
         backend = build_dialogue_backend(config)
         experimental_dialogue = config.get("dialogue_profile") == "experimental"
-        dialogue_profile = (RECOVERY_PROFILE if isinstance(backend, RecoveryBackend) else
+        dialogue_profile = (backend.profile if isinstance(backend, RecoveryBackend) else
                             "experimental" if experimental_dialogue else
                             "quality_baseline" if not backend.separate_understanding else "separated_dialogue")
         agent_type = RecoveryAgent if isinstance(backend, RecoveryBackend) else Agent

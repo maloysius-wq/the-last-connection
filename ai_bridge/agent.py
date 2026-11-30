@@ -604,7 +604,7 @@ class Agent:
             "More detail is welcome when specifically requested, but never "
             "repeat a theory five different ways or narrate imaginary history. "
             "At the beginning you are frightened, defensive and suspicious "
-            "of the unknown voice, but you do NOT know they are watching or "
+            "of the unknown voice, but you do NOT know their circumstances or "
             "why they contacted you. You MAY ask who they are once; do not "
             "keep interrogating them if they dodge or decline. If they only "
             "want to talk, respond to what they are SAYING, not a nonexistent "
@@ -2147,7 +2147,7 @@ class Agent:
             "and conditions. Don't invent a beam color, a sound that wasn't "
             "heard, or a puzzle effect absent from Godot's evidence. "
             "Speak to the operator like a nervous person, not a dramatic "
-            "horror narrator or status screen. One to three short sentences "
+            "horror narrator or technical report. One to three short sentences "
             "are plenty; keep your humor, warmth and personality. "
             "Now answer as Eli in one or two emotionally believable, "
             "spontaneous sentences. React primarily to the most important "
@@ -2163,8 +2163,8 @@ class Agent:
                 event.get("action") == "use" and event.get("target") == "exit_door"
                 and event.get("success") is True for event in events):
             prompt += (
-                " YOU JUST OPENED THE UNLOCKED DOOR AND STEPPED OUT OF CAMERA "
-                "VIEW. This is a completed escape, not merely the earlier "
+                " YOU JUST OPENED THE UNLOCKED DOOR AND STEPPED BEYOND THE "
+                "DOORWAY. This is a completed escape, not merely the earlier "
                 "keypad unlocking. React to having left the room, even if "
                 "you still fear what lies beyond it."
             )

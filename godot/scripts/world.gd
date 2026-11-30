@@ -475,7 +475,7 @@ func _finish_action(action: String, target: String, argument: String) -> void:
             escaped = true
             exit_door_mesh.visible = false
             actor.visible = false
-            description = "Eli opened the unlocked door and stepped out of camera view. The surveillance feed keeps recording the empty room."
+            description = "Eli opened the unlocked door and stepped beyond the doorway."
         elif target == "exit_door":
             success = false
             description = "The exit door is locked. A keypad is mounted beside it."

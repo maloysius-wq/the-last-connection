@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -40,7 +41,10 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(hashlib.sha1(("blob %d" % len(data)).encode() + b"\x00" + data).hexdigest(), sha, path)
 
     def test_exact_historical_request_on_every_replay_checkpoint(self):
-        self.assertIsInstance(self.backend, RecoveryBackend)
+        backend = build_dialogue_backend({"dialogue_profile": "nov23_exact"})
+        self.assertIsInstance(backend, RecoveryBackend)
+        self.assertTrue(backend.exact_context)
+        agent = RecoveryAgent(backend, self.store, PERSONA)
         history = []
         for i, turn in enumerate(FIXTURE["turns"]):
             sid = "replay_" + str(i)
@@ -52,7 +56,7 @@ class RecoveryTests(unittest.TestCase):
             raw = {"kind": "conversation", "goals": [], "speech": "Who are you?", "emotion": "cautious"}
             reply = json.dumps({"choices": [{"message": {"content": json.dumps(raw)}}]}).encode()
             with patch("ai_bridge.recovery_54b8.agent.request.urlopen", return_value=io.BytesIO(reply)) as fetch:
-                result = self.agent.decide(sid, turn["user"], FIXTURE["world"])
+                result = agent.decide(sid, turn["user"], FIXTURE["world"])
             self.assertEqual(fetch.call_count, 1)
             payload = json.loads(fetch.call_args.args[0].data)
             self.assertEqual(payload["messages"], expected)
@@ -64,6 +68,57 @@ class RecoveryTests(unittest.TestCase):
             self.assertFalse(result.actions)
             history.extend([{"role": "user", "content": turn["user"]},
                             {"role": "assistant", "content": turn["observed_reply"]}])
+
+    def test_default_first_contact_uses_only_firsthand_knowledge(self):
+        self.assertFalse(self.backend.exact_context)
+        raw = {"kind": "conversation", "goals": [], "speech": "Who's there?", "emotion": "afraid"}
+        reply = json.dumps({"choices": [{"message": {"content": json.dumps(raw)}}]}).encode()
+        with patch("ai_bridge.recovery_54b8.agent.request.urlopen", return_value=io.BytesIO(reply)) as fetch:
+            decision = self.agent.decide("first_contact", "Hello Eli.", FIXTURE["world"])
+        self.assertEqual(fetch.call_count, 1)
+        body = json.loads(fetch.call_args.args[0].data)
+        self.assertEqual(body["messages"][-1]["content"], "Hello Eli.")
+        context = body["messages"][0]["content"]
+        self.assertNotRegex(context.lower(), r"\b(?:screens?|cameras?|monitors?|surveillance|control.room|watching|camera.feed)\b")
+        self.assertIn('"speaker_is":"unknown voice reaching your room through a speaker"', context)
+        self.assertIn('"first_contact":true', context)
+        self.assertIn("A heavy locked door on the back wall.", context)
+        self.assertIn("Learn about their situation from their own words.", context)
+        self.assertEqual(body["response_format"]["schema"], ORIGINAL_SCHEMA)
+        self.assertFalse(body["stream"])
+        self.assertEqual(body["temperature"], 0.1)
+        self.assertEqual(body["max_tokens"], 620)
+        self.assertFalse(decision.actions)
+
+    def test_original_reasoning_block_unchanged_and_player_reports_preserved(self):
+        from ai_bridge.recovery_54b8.goals import GOAL_INSTRUCTIONS
+        self.assertTrue(self.agent.original.goal_system.endswith("\n" + GOAL_INSTRUCTIONS))
+        claim = "I'm in another room and I can see you on my screen."
+        previous = [{"role": "user", "content": claim}, {"role": "assistant", "content": "Really?"}]
+        state = {"history": previous, "facts": []}
+        current = "There is a camera in your room."
+        messages = self.agent.original._messages(state, current, goal=True, world=FIXTURE["world"])
+        self.assertEqual(messages[1:3], previous)
+        self.assertEqual(messages[-1]["content"], current)
+        self.assertNotRegex(messages[0]["content"].lower(), r"\b(?:screens?|cameras?|monitors?|surveillance)\b")
+        self.assertIn("Understand what they report separately from whether you believe it", messages[0]["content"])
+
+    def test_outcome_conversation_has_no_privileged_observation_equipment(self):
+        state = {"history": [{"role": "user", "content": "Pick up the flashlight."}], "facts": []}
+        with patch.object(self.backend, "converse", return_value="I've got it.") as converse:
+            self.agent._model_outcome_reply(state, "take", "flashlight", True,
+                "Eli picked up the flashlight.", FIXTURE["world"])
+        messages = converse.call_args.args[0]
+        for message in messages:
+            self.assertNotRegex(message["content"].lower(), r"\b(?:screens?|cameras?|monitors?|surveillance|watching)\b")
+        escaped_world = dict(FIXTURE["world"], escaped=True, door_unlocked=True)
+        with patch.object(self.backend, "converse", return_value="I'm out.") as converse:
+            self.agent._model_outcome_reply(state, "use", "exit_door", True,
+                "Eli opened the unlocked door and stepped beyond the doorway.", escaped_world)
+        messages = converse.call_args.args[0]
+        for message in messages:
+            self.assertNotRegex(message["content"].lower(), r"\b(?:screens?|cameras?|monitors?|surveillance|watching)\b")
+        self.assertIn("STEPPED BEYOND THE", messages[-1]["content"])
 
     def test_current_goal_safety_rejects_unobserved_code(self):
         raw = {"kind": "action", "goals": [{"action": "enter_code", "target": "keypad", "argument": "4317"}],

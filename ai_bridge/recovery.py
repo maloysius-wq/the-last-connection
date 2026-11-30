@@ -16,14 +16,37 @@ from .recovery_54b8 import agent as historical
 
 RECOVERY_COMMIT = "54b8befb34d4ad806800132c8998c4acf35228c2"
 RECOVERY_PROFILE = "nov23_recovery"
+EXACT_PROFILE = "nov23_exact"
+
+
+class GroundedHistoricalAgent(historical.Agent):
+    """Keep the historical prompt builder; remove two privileged world labels.
+
+    Only the two static system-context labels change. Player words, earlier
+    dialogue, physical evidence, instructions and schema are not rewritten.
+    """
+    def _messages(self, *args, **kwargs):
+        messages = super()._messages(*args, **kwargs)
+        context = messages[0]["content"]
+        context = context.replace(
+            '"you_are":"Eli physically INSIDE the maintenance room shown on camera"',
+            '"you_are":"Eli physically INSIDE the maintenance room"', 1)
+        context = context.replace(
+            '"speaker_is":"remote person speaking through surveillance terminal"',
+            '"speaker_is":"unknown voice reaching your room through a speaker"', 1)
+        messages[0]["content"] = context
+        return messages
 
 
 class RecoveryBackend(LlamaCppBackend):
     """Delegate the actual planning HTTP request to the archived backend."""
-    def __init__(self, endpoint="http://127.0.0.1:8877/v1/chat/completions", model="tlc-eli"):
+    def __init__(self, endpoint="http://127.0.0.1:8877/v1/chat/completions", model="tlc-eli",
+                 *, exact_context=False):
         super().__init__(endpoint=endpoint, model=model, streaming=False,
                          compact=False, canonical_streaming=False, separate_understanding=False)
         self.original = historical.LlamaCppBackend(endpoint=endpoint, model=model)
+        self.exact_context = exact_context
+        self.profile = EXACT_PROFILE if exact_context else RECOVERY_PROFILE
 
     def plan_goals(self, messages, *, on_speech=None):
         try:
@@ -40,12 +63,14 @@ class RecoveryAgent(Agent):
     """Restore the old input and model behavior, retain current engine protection."""
 
     def __init__(self, backend, store, personality_path: Path):
-        archived_personality = personality_path.with_name("eli_54b8.json")
-        # Historical Agent builds its own original persona, context and schema.
-        self.original = historical.Agent(backend.original, store, archived_personality)
-        # Current outcome reactions retain the verified, full-turn receipt logic.
-        # Use the archived persona rather than the newer persona here as well.
-        super().__init__(backend, store, archived_personality)
+        # The byte-identical archive is still available for explicit A/B.
+        # Normal gameplay uses the same planner with only the knowledge leak removed.
+        persona = personality_path.with_name(
+            "eli_54b8.json" if backend.exact_context else "eli_grounded.json")
+        original_type = historical.Agent if backend.exact_context else GroundedHistoricalAgent
+        self.original = original_type(backend.original, store, persona)
+        # Both planning and modern outcome speech use the same persona.
+        super().__init__(backend, store, persona)
 
     def _decide_goals(self, session_id, player_text, world, *, on_speech=None):
         with self._lock:
@@ -59,9 +84,9 @@ class RecoveryAgent(Agent):
                 "inventory": world.get("inventory", []),
                 "visible_objects": list(world.get("objects", {})),
                 "power": world.get("lights_on"), "flashlight": world.get("flashlight_on"),
-                "door_unlocked": world.get("door_unlocked"), "planner": RECOVERY_PROFILE,
+                "door_unlocked": world.get("door_unlocked"), "planner": self.backend.profile,
             })
-            # Exact historical first-room context and one historical model call.
+            # Historical first-room context and one historical model call.
             # The old context assumes Eli is inside: after verified escape use
             # the modern non-goal conversation context, not a false room premise.
             messages = (self.original._messages(state, player_text, goal=True, world=world)
@@ -77,15 +102,16 @@ class RecoveryAgent(Agent):
             except BackendUnavailable as exc:
                 self.store.trace(session_id, "goal_model_error", {
                     "category": exc.category, "detail": exc.detail,
-                    "message": str(exc), "actions": [], "profile": RECOVERY_PROFILE})
+                    "message": str(exc), "actions": [], "profile": self.backend.profile})
                 raise
             elapsed = round((time.monotonic() - started) * 1000)
             self.store.trace(session_id, "goal_model_proposal", {
                 "proposal": raw, "inference_ms": elapsed, "prompt_chars": sum(
                     len(message["content"]) for message in messages),
                 "prompt_messages": len(messages), "wire_format": "historical_54b8",
-                "streaming": False, "route": RECOVERY_PROFILE,
-                "source_commit": RECOVERY_COMMIT})
+                "streaming": False, "route": self.backend.profile,
+                "source_commit": RECOVERY_COMMIT,
+                "knowledge_context": "archived" if self.backend.exact_context else "firsthand_only"})
             raw = raw if isinstance(raw, dict) else {}
             kind, goals = raw.get("kind"), raw.get("goals")
             emotion = raw.get("emotion")
@@ -130,7 +156,7 @@ class RecoveryAgent(Agent):
             self.store.trace(session_id, "goal_decision", {
                 "actions": list(actions), "speech": result.speech, "status": result.status,
                 "validation_issue": issue, "inference_ms": elapsed, "model_calls": 1,
-                "profile": RECOVERY_PROFILE, "source_commit": RECOVERY_COMMIT,
+                "profile": self.backend.profile, "source_commit": RECOVERY_COMMIT,
                 "structured_social_appraisal": False,
             })
             return result
