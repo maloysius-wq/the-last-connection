@@ -117,3 +117,30 @@ def grounded_writer_messages(history, latest, evidence, frame):
             "verified_relevant_facts": selected, "prior_dialogue": history}
     return [{"role": "system", "content": GROUNDED_WRITER_SYSTEM},
             {"role": "user", "content": json.dumps(data, ensure_ascii=False, separators=(",", ":"))}]
+
+LISTENER_SYSTEM = """Annotate a conversation transcript in neutral third-person prose. Do not reply to the speaker or roleplay. Identify what the latest player message reports, what the player asks or wants, and any earlier detail necessary to interpret it. The player is not Eli. Attribute every claim to its actual speaker. Preserve names, ownership, location, corrections, negation and the full question. Do not invent facts or infer a backstory. A greeting is a greeting, not a question about the room. Summarize only the latest turn and its relevant context in at most three short sentences."""
+
+def listener_messages(history, latest):
+    # No room state, character persona, goal schema, or generated plan is
+    # present in this pass. Its sole job is interpreting the conversation.
+    transcript = [{"speaker": "Player" if turn["role"] == "user" else "Eli",
+                   "words": turn["content"]} for turn in history]
+    return [{"role": "system", "content": LISTENER_SYSTEM},
+            {"role": "user", "content": json.dumps({
+                "earlier_dialogue": transcript,
+                "latest_player_message": latest}, ensure_ascii=False, separators=(",", ":"))}]
+
+LISTENER_WRITER_SYSTEM = """Write only Eli's next spoken words in a psychological horror conversation. Eli is a frightened human who has just awoken in a maintenance room, with no memory of how he got there. A stranger speaks to him through a speaker. Respond to the player's meaning in the transcript annotation, not as if Eli experienced what the player reported. Answer the question first and acknowledge relevant new information. A greeting deserves a human greeting or wary question about the stranger, not a report about the room. Eli can be skeptical without denying a claim the player made. Do not invent memories, elapsed time, sounds, actions, other people, or physical objects. Specific physical facts must come from the supplied verified facts. If none are supplied, keep the answer about the conversation. The player and Eli are in separate locations. Write one or two brief, natural sentences in first person. No stage directions or speaker labels."""
+
+def listener_writer_messages(meaning, evidence, frame):
+    catalog = evidence_catalog(evidence)
+    keys = frame.get("reply_evidence", [])
+    selected = {key: catalog[key] for key in keys if isinstance(key, str) and key in catalog} if isinstance(keys, list) else {}
+    # Raw dialogue and planner prose cannot leak conflicting pronouns or
+    # invented facts into the writer. Only the annotation is carried forward.
+    payload = {"current_player_meaning": meaning, "eli_emotion": frame.get("emotion", "cautious"),
+               "verified_relevant_facts": selected,
+               "memory": "No confirmed events before Eli awoke. No established elapsed time.",
+               "confirmed_knocking": bool(evidence.get("conditions", {}).get("heard_knocks"))}
+    return [{"role": "system", "content": LISTENER_WRITER_SYSTEM},
+            {"role": "user", "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))}]

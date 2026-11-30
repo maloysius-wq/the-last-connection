@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .agent import Agent, LlamaCppBackend, BackendUnavailable, Decision, _request_goal_json
 from .goals import validate_goals, GoalRejected, remove_satisfied_compound_goals, known_code_context
-from .perspective_frame import GROUNDED_SCHEMA, grounded_frame_messages, grounded_writer_messages
+from .perspective_frame import GROUNDED_SCHEMA, grounded_frame_messages, listener_messages, listener_writer_messages
 from .recovery_54b8 import agent as historical
 
 RECOVERY_COMMIT = "54b8befb34d4ad806800132c8998c4acf35228c2"
@@ -162,17 +162,19 @@ class RecoveryAgent(Agent):
                 if not all(isinstance(raw.get(k), str) for k in ("player_report", "player_request")):
                     raise BackendUnavailable("Local model omitted semantic frame", category="invalid_json")
                 try:
-                    rendered = self.backend.render_dialogue(grounded_writer_messages(history, player_text, evidence, raw))
+                    meaning = self.backend.render_dialogue(listener_messages(history, player_text))
+                    self.store.trace(session_id, "goal_dialogue_understanding", {"meaning": meaning})
+                    rendered = self.backend.render_dialogue(listener_writer_messages(meaning, evidence, raw))
                 except BackendUnavailable as exc:
                     self.store.trace(session_id, "goal_model_error", {
                         "category": exc.category, "detail": exc.detail, "message": str(exc),
                         "actions": [], "profile": self.backend.profile, "stage": "dialogue_render"})
                     raise
-                model_calls += 1
+                model_calls += 2
                 elapsed = round((time.monotonic() - started) * 1000)
                 self.store.trace(session_id, "goal_dialogue_render", {
                     "player_report": raw["player_report"], "player_request": raw["player_request"],
-                    "reply_evidence": raw.get("reply_evidence", []), "speech": rendered, "total_inference_ms": elapsed})
+                    "reply_evidence": raw.get("reply_evidence", []), "neutral_meaning": meaning, "speech": rendered, "total_inference_ms": elapsed})
                 raw = dict(raw, speech=rendered)
             emotion = raw.get("emotion")
             if not isinstance(emotion, str) or emotion not in historical.EMOTION_SET:

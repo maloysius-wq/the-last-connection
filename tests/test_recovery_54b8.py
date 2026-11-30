@@ -159,24 +159,25 @@ class RecoveryTests(unittest.TestCase):
         raw = {"kind": "conversation", "goals": [], "emotion": "curious",
                "player_report": "The player is in another room.",
                "player_request": "conversation", "speech": "Discard this planner draft."}
-        with patch.object(backend, "plan_goals", return_value=raw) as plan, patch.object(backend, "render_dialogue", return_value="I don't remember getting here.") as render:
+        with patch.object(backend, "plan_goals", return_value=raw) as plan, patch.object(backend, "render_dialogue", side_effect=["The player is in another room and asks how Eli got here.", "I don't remember getting here."]) as render:
             reply = agent.decide("frame", "I'm in another room. How did you get here?", FIXTURE["world"])
         self.assertEqual(reply.speech, "I don't remember getting here.")
         self.assertFalse(reply.actions)
         self.assertEqual(plan.call_count, 1)
-        self.assertEqual(render.call_count, 1)
-        self.assertIn("The player is in another room.", render.call_args.args[0][-1]["content"])
+        self.assertEqual(render.call_count, 2)
+        self.assertIn("The player is in another room and asks how Eli got here.", render.call_args.args[0][-1]["content"])
+        self.assertNotIn("How did you get here?", render.call_args.args[0][-1]["content"])
         self.assertNotIn("Discard this planner draft.", json.dumps(self.store.load("frame")["history"]))
         self.assertFalse(self.store.load("frame")["facts"])
 
     def test_writer_receives_only_selected_verified_evidence(self):
-        from ai_bridge.perspective_frame import grounded_writer_messages
+        from ai_bridge.perspective_frame import listener_writer_messages
         evidence = self.agent.original._perceived_world(FIXTURE["world"])
         frame = {"player_report": "", "player_request": "Greet Eli", "reply_evidence": []}
-        message = grounded_writer_messages([], "Hello Eli.", evidence, frame)[-1]
+        message = listener_writer_messages("The player greets Eli.", evidence, frame)[-1]
         self.assertEqual(json.loads(message["content"])["verified_relevant_facts"], {})
         frame["reply_evidence"] = ["obj_flashlight", "sounds", "confirmed_clue", "unavailable"]
-        facts = json.loads(grounded_writer_messages([], "What is on the desk?", evidence, frame)[-1]["content"])["verified_relevant_facts"]
+        facts = json.loads(listener_writer_messages("The player asks what is on Eli’s desk.", evidence, frame)[-1]["content"])["verified_relevant_facts"]
         self.assertEqual(set(facts), {"obj_flashlight"})
         self.assertIn("flashlight", facts["obj_flashlight"]["description"])
 
