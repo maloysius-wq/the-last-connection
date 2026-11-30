@@ -48,6 +48,20 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(body["messages"][-1], MESSAGES[-1])
         self.assertIn("OUTPUT FORMAT", body["messages"][0]["content"])
 
+    def test_canonical_stream_preserves_cache_and_safe_speech_offer(self):
+        canonical = expand_compact_goal(RAW)
+        events = []
+        with patch("ai_bridge.agent.request.urlopen", return_value=sse(canonical)) as fetch:
+            result = LlamaCppBackend(canonical_streaming=True).plan_goals(
+                MESSAGES, on_speech=lambda s,e: events.append((s,e)))
+        self.assertEqual(result, canonical)
+        self.assertEqual(events, [("Who are you?", "cautious")])
+        body = json.loads(fetch.call_args.args[0].data)
+        self.assertTrue(body["stream"])
+        self.assertTrue(body["cache_prompt"])
+        self.assertEqual(body["response_format"]["schema"], GOAL_SCHEMA)
+        self.assertEqual(body["messages"], MESSAGES)
+
     def test_invalid_stream_retries_without_exposing_partial_goals(self):
         answer = io.BytesIO(json.dumps({"choices": [{"message": {"content": json.dumps(RAW)}, "finish_reason": "stop"}]}).encode())
         with patch("ai_bridge.agent.request.urlopen", side_effect=[sse(done=False), answer]) as fetch:
