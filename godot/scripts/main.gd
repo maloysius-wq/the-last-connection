@@ -3,6 +3,7 @@ extends Control
 
 const BRIDGE_URL := "http://127.0.0.1:8765"
 const SAVE_PATH := "user://tlc_save.cfg"
+const LocalDiagnostics = preload("res://scripts/local_diagnostics.gd")
 
 func _save_path() -> String:
     # Exported portable builds keep progress next to the game on D: rather than AppData on C:.
@@ -756,8 +757,7 @@ func _export_current_session() -> void:
         PackedStringArray(["Content-Type: application/json", "X-TLC-Export: 1"]),
         HTTPClient.METHOD_POST, body)
     if code != OK:
-        _message("SYSTEM", "Couldn't start local conversation ZIP export.")
-        _end_export()
+        _export_without_bridge("Couldn't reach the local export service.")
 
 
 func _on_session_exported(result: int, code: int, _headers: PackedStringArray,
@@ -766,12 +766,10 @@ func _on_session_exported(result: int, code: int, _headers: PackedStringArray,
         var details: Variant = JSON.parse_string(bytes.get_string_from_utf8()) if result == HTTPRequest.RESULT_SUCCESS and not bytes.is_empty() else null
         var error_text := str(details.get("error", "The local export service is unavailable.")
             if typeof(details) == TYPE_DICTIONARY else "The local export service is unavailable.")
-        _message("SYSTEM", "ZIP export failed: " + error_text.left(220))
-        _end_export()
+        _export_without_bridge(error_text.left(220))
         return
     if bytes.size() < 30 or bytes[0] != 80 or bytes[1] != 75:
-        _message("SYSTEM", "ZIP export failed: the bridge returned an invalid archive.")
-        _end_export()
+        _export_without_bridge("The bridge returned an invalid archive.")
         return
     var folder := _export_folder()
     if DirAccess.make_dir_recursive_absolute(folder) != OK:
@@ -791,6 +789,26 @@ func _on_session_exported(result: int, code: int, _headers: PackedStringArray,
     # Open Explorer so the ZIP can be dragged directly into the ChatGPT chat.
     if OS.has_feature("windows"):
         OS.shell_open(folder)
+    _end_export()
+
+
+func _export_without_bridge(reason: String) -> void:
+    var folder := _export_folder()
+    if DirAccess.make_dir_recursive_absolute(folder) != OK:
+        _message("SYSTEM", "Local fallback ZIP failed: couldn't create exports folder.")
+        _end_export()
+        return
+    var path := folder.path_join("TheLastConnection-" + session_id + "-" +
+        str(int(Time.get_unix_time_from_system())) + "-offline.zip")
+    var logs_dir := OS.get_executable_path().get_base_dir().path_join("logs") if OS.has_feature("standalone") else ""
+    var result := LocalDiagnostics.build(path, _save_path().get_base_dir(), logs_dir,
+        session_id, log_view.get_parsed_text(), world.snapshot())
+    if result == OK:
+        _message("SYSTEM", reason + " Saved available diagnostics without the bridge: " + path)
+        if OS.has_feature("windows"):
+            OS.shell_open(folder)
+    else:
+        _message("SYSTEM", "Local fallback ZIP failed (error " + str(result) + ").")
     _end_export()
 
 
@@ -1220,6 +1238,7 @@ func _build_voice_studio() -> void:
     voice_engine_control.add_item("Chatterbox Nano CUDA GPU (experimental)")
     voice_engine_control.add_item("Chatterbox Nano CPU (automatic Piper fallback)")
     voice_engine_control.set_item_disabled(4, true)
+    voice_engine_control.set_item_disabled(5, true)
     voice_engine_control.set_item_disabled(2, true)
     voice_engine_control.set_item_disabled(3, true)
     panel.add_child(voice_engine_control)

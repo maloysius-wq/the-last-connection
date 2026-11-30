@@ -28,38 +28,35 @@ def create_handler(agent: Agent, mode: str, updater=None,
                    log_directory=None, log_offsets=None):
     prefetch = VoicePrefetch(voice)
     class Handler(BaseHTTPRequestHandler):
-        def _write_body(self, body):
+        def _send_bytes(self, code, body, content_type, headers=()):
+            # A dropped peer may fail while writing headers OR body.
+            # Never send a second response or repeat an action after that.
             try:
+                self.send_response(code)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                for name, value in headers:
+                    self.send_header(name, value)
+                self.end_headers()
                 self.wfile.write(body)
             except OSError:
-                LOG.warning("Client disconnected while receiving %s; no request replay", self.path, exc_info=True)
+                LOG.warning("Client disconnected while receiving %s; no request replay",
+                            self.path, exc_info=True)
 
         def _send(self, code: int, payload: dict):
-            body = json.dumps(payload).encode("utf-8")
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self._write_body(body)
+            return self._send_bytes(code, json.dumps(payload).encode("utf-8"),
+                                    "application/json; charset=utf-8")
 
         def _send_wav(self, pcm_wav: bytes, engine=""):
-            self.send_response(200)
-            self.send_header("Content-Type", "audio/wav")
+            headers = [("Cache-Control", "no-store")]
             if engine in ("native", "native_vulkan", "nano", "nano_cuda", "piper"):
-                self.send_header("X-TLC-Voice-Engine", engine)
-            self.send_header("Content-Length", str(len(pcm_wav)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self._write_body(pcm_wav)
+                headers.append(("X-TLC-Voice-Engine", engine))
+            return self._send_bytes(200, pcm_wav, "audio/wav", headers)
 
         def _send_zip(self, payload: bytes):
-            self.send_response(200)
-            self.send_header("Content-Type", "application/zip")
-            self.send_header("Content-Disposition", 'attachment; filename="TheLastConnection-Session.zip"')
-            self.send_header("Content-Length", str(len(payload)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self._write_body(payload)
+            return self._send_bytes(200, payload, "application/zip", [
+                ("Content-Disposition", 'attachment; filename="TheLastConnection-Session.zip"'),
+                ("Cache-Control", "no-store")])
 
         def _read_voice_json(self, maximum: int) -> dict:
             if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":

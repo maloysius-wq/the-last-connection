@@ -68,6 +68,11 @@ def build_session_archive(store: SessionStore, session_id: str,
         newline = trace_data.find(b"\n")
         trace_data = trace_data[newline+1:] if newline >= 0 else b""
     runtime_logs = runtime_log_tails(log_directory, log_offsets)
+    if log_directory is not None:
+        previous = Path(log_directory) / "previous-launch"
+        if previous.is_dir() and not previous.is_symlink():
+            runtime_logs.update({"previous/" + name: data
+                                 for name, data in runtime_log_tails(previous, {}).items()})
     notes = (
         "THE LAST CONNECTION / SESSION REPORT\n\n"
         "Created by pressing EXPORT CONVERSATION + LOGS in the game.\n"
@@ -78,7 +83,8 @@ def build_session_archive(store: SessionStore, session_id: str,
         "conversation_state.json: compact backend history and confirmed facts.\n"
         "current_room.json: authoritative world state at export time.\n"
         "runtime/: bounded local launcher, inference, game logs and runtime status,\n"
-        "when available. May contain machine paths and current-launch diagnostics.\n\n"
+        "when available, plus the immediately preceding launch if retained.\n"
+        "These may contain machine paths and runtime diagnostics.\n\n"
         "PRIVACY: You are choosing to share these data. They contain everything\n"
         "you typed to Eli and may contain details from your conversation.\n"
         "No microphone audio, speech models, or passwords are bundled.\n"

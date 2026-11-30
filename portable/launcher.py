@@ -23,6 +23,7 @@ from ai_bridge.recovery import RecoveryAgent, RecoveryBackend, RECOVERY_PROFILE
 from ai_bridge.server import create_handler
 from ai_bridge.voice import LocalVoiceService, VoiceError, VoiceUnavailable, resolve_voice_engine
 from portable.supervisor import ModelSupervisor, exit_status, stop_child
+from portable.diagnostics import begin_launch
 from portable.runtime import (RuntimeSetupError, download_default_model, runtime_candidates,
                               start_model_server, MODEL_FILENAME)
 from portable.update_service import UpdateService, TAG_RE
@@ -396,7 +397,8 @@ def main() -> int:
     windows_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     log_offsets = {name: (logs / name).stat().st_size if (logs / name).is_file() else 0
                    for name in ("llama-server.log", "game.log", "launcher.log")}
-    log_offsets["launcher.log"] = LAUNCH_LOG_OFFSET
+    if LAUNCH_OFFSETS:
+        log_offsets = dict(LAUNCH_OFFSETS)
     model_log = (logs / "llama-server.log").open("a", encoding="utf-8")
     env = os.environ.copy()
     env["TEMP"] = str(base / "temp")
@@ -554,16 +556,16 @@ def main() -> int:
     return game_exit_code
 
 
-LAUNCH_LOG_OFFSET = 0
+LAUNCH_OFFSETS = {}
 
 
 def run_logged():
     """PyInstaller --windowed has no console; preserve exceptions and exit codes."""
-    global LAUNCH_LOG_OFFSET
+    global LAUNCH_OFFSETS
     logs = app_directory() / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     path = logs / "launcher.log"
-    LAUNCH_LOG_OFFSET = path.stat().st_size if path.is_file() else 0
+    LAUNCH_OFFSETS = begin_launch(logs)
     with path.open("a", encoding="utf-8", buffering=1) as output:
         original_out, original_err = sys.stdout, sys.stderr
         sys.stdout = sys.stderr = output

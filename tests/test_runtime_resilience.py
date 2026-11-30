@@ -8,6 +8,7 @@ import unittest
 import zipfile
 
 from portable.supervisor import ModelSupervisor
+from portable.diagnostics import begin_launch
 from ai_bridge.agent import SessionStore
 from ai_bridge.session_export import build_session_archive
 from ai_bridge.voice import resolve_voice_engine
@@ -81,6 +82,26 @@ class RuntimeResilience(unittest.TestCase):
             self.assertEqual(z.read("runtime/llama-server.log"), b"new launch failed\n")
             self.assertNotIn("runtime/unrelated-secret.txt", z.namelist())
             self.assertIn("runtime/runtime-status.json", z.namelist())
+
+    def test_restart_retains_immediate_prior_launch_failure_for_export(self):
+        logs = self.root / "logs"
+        logs.mkdir()
+        path = logs / "launcher.log"
+        path.write_bytes(b"ancient private launch\n")
+        begin_launch(logs)
+        with path.open("ab") as output:
+            output.write(b"failed launch evidence\n")
+        (logs / "runtime-status.json").write_text('{"dialogue_state":"unavailable"}')
+        offsets = begin_launch(logs)
+        with path.open("ab") as output:
+            output.write(b"restarted launch\n")
+        store = SessionStore(self.root / "sessions")
+        raw = build_session_archive(store, "eli_test", "hello", {},
+                                    log_directory=logs, log_offsets=offsets)
+        with zipfile.ZipFile(io.BytesIO(raw)) as zipped:
+            self.assertEqual(zipped.read("runtime/previous/launcher.log"), b"failed launch evidence\n")
+            self.assertEqual(zipped.read("runtime/launcher.log"), b"restarted launch\n")
+            self.assertIn("runtime/previous/runtime-status.json", zipped.namelist())
 
     def test_auto_policy_is_shared_and_explicit_cpu_is_preserved(self):
         available = {"nano_cuda_ready": True, "nano_ready": True, "piper_ready": True}

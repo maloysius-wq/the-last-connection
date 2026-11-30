@@ -168,12 +168,27 @@ func _run() -> void:
     app.call("_start_voice_warmup", {"startup_voice": {"status": "disabled"}})
     _expect(not bool(app.get("tts_ready")), "Explicit launch without speech is respected")
     var engine_control: OptionButton = app.get("voice_engine_control")
-    _expect(engine_control != null and engine_control.item_count == 5,
-        "Voice Studio includes CPU and Vulkan native Nano, official Nano, and Piper")
+    _expect(engine_control != null and engine_control.item_count == 6,
+        "Voice Studio includes auto CUDA, explicit CPU, native engines, and Piper")
     if engine_control != null:
         _expect(engine_control.is_item_disabled(2), "Native Nano requires successful local setup")
         _expect(engine_control.is_item_disabled(3), "Vulkan requires its own successful local setup")
         _expect(engine_control.is_item_disabled(4), "CUDA requires its own successful local setup")
+        _expect("Automatic" in engine_control.get_item_text(0), "Automatic voice prefers CUDA")
+        _expect("CPU" in engine_control.get_item_text(5), "Explicit Nano CPU remains selectable")
+    var fallback_path := "user://tlc-smoke-offline.zip"
+    var diagnostics_script = load("res://scripts/local_diagnostics.gd")
+    var fallback_result: Error = diagnostics_script.build(fallback_path, "user://", "", "smoke_export",
+        "Local bridge unavailable", {"lights_on": true})
+    _expect(fallback_result == OK, "Godot can create diagnostics without a live bridge")
+    if fallback_result == OK:
+        var fallback_zip := ZIPReader.new()
+        _expect(fallback_zip.open(fallback_path) == OK, "Fallback diagnostics are a readable ZIP")
+        _expect(fallback_zip.read_file("conversation.txt").get_string_from_utf8() == "Local bridge unavailable",
+            "Fallback includes the visible transcript")
+        _expect(fallback_zip.file_exists("current_room.json"), "Fallback includes room state")
+        fallback_zip.close()
+        DirAccess.remove_absolute(ProjectSettings.globalize_path(fallback_path))
     if mic_control != null and text_mode != null:
         _expect(mic_control.focus_mode == Control.FOCUS_NONE,
             "Holding the microphone button does not steal chat keyboard focus")
