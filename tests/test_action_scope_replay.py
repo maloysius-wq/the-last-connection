@@ -1,6 +1,11 @@
 """Test the replay oracle, not the model's actual language ability."""
 import unittest
-from tools.replay_action_scope import matches, simulate_step
+from tools.replay_action_scope import (matches, simulate_step, ReferenceScopeCandidate,
+                                      REFERENCE_SCOPE_INSTRUCTIONS, PERSONA)
+from ai_bridge.agent import SessionStore
+from ai_bridge.recovery import RecoveryBackend, RecoveryAgent
+from tempfile import TemporaryDirectory
+from pathlib import Path
 
 
 class ActionScopeReplayTests(unittest.TestCase):
@@ -34,3 +39,22 @@ class ActionScopeReplayTests(unittest.TestCase):
         self.assertNotIn("again", description)
         self.assertNotIn("still", description)
         self.assertFalse(original["lights_on"])
+
+    def test_candidate_changes_only_planner_instructions(self):
+        with TemporaryDirectory() as folder:
+            store = SessionStore(Path(folder))
+            baseline = RecoveryAgent(RecoveryBackend(), store, PERSONA)
+            candidate = ReferenceScopeCandidate(RecoveryBackend(), store, PERSONA)
+            self.assertEqual(candidate.original.goal_system,
+                             baseline.original.goal_system + "\\n" + REFERENCE_SCOPE_INSTRUCTIONS)
+            self.assertEqual(candidate.conversation_system, baseline.conversation_system)
+            with self.assertRaises(ValueError):
+                ReferenceScopeCandidate(RecoveryBackend(exact_context=True), store, PERSONA)
+
+    def test_heldout_inspections_do_not_change_world(self):
+        room = {"inventory": [], "lights_on": False, "door_unlocked": False}
+        for target in ("breaker_box", "exit_door"):
+            result, _ = simulate_step(room, "inspect", target, "")
+            self.assertFalse(result["lights_on"])
+            self.assertFalse(result["door_unlocked"])
+            self.assertEqual(result["inventory"], [])

@@ -22,6 +22,32 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/recovery_dialogue_1796055767.json"
 PERSONA = ROOT / "data/characters/eli.json"
 
+# Isolate one model-facing change. Keep the shipped profile, archived bytes,
+# request schema, transport, engine validator and outcome path unchanged.
+REFERENCE_SCOPE_INSTRUCTIONS = (
+    "Interpret references by meaning, not by exact object names. A person "
+    "may describe an object by its shape, purpose, location, material, or "
+    "what they want to do with it. Match that description to visible room "
+    "objects and recent dialogue. When one visible object clearly fits, "
+    "use its existing target ID; do not ask them to repeat its canonical name. "
+    "Ask a focused question if several objects plausibly fit or none fit. "
+    "Resolve the requested end state separately from the target: collecting "
+    "an object is not operating it, and a prohibited change is not a goal "
+    "to reverse. Include only the requested end states, not useful next "
+    "steps you might imagine. This does not make an observation, hypothetical "
+    "or question about a state into permission to change it."
+)
+
+
+class ReferenceScopeCandidate(RecoveryAgent):
+    """Experiment only: one additional general instruction, one model call."""
+    def __init__(self, backend, store, personality_path):
+        if backend.exact_context:
+            raise ValueError("The exact historical profile must remain untouched")
+        super().__init__(backend, store, personality_path)
+        self.original.goal_system += "\n" + REFERENCE_SCOPE_INSTRUCTIONS
+
+
 # Synthetic operator inputs, deliberately including indirect and negative
 # requests so a later fix cannot simply reject unfamiliar wording.
 CASES = (
@@ -37,6 +63,16 @@ CASES = (
     ("hypothetical", "What might happen if you flipped the breaker?", ()),
     ("breaker_first", "Try turning the room power on at the breaker.",
      (("use", "breaker_box", ""),)),
+    # Held-out paraphrases across targets, plus non-commands and missing objects.
+    ("heldout_pickup", "Would you lift the little handheld torch from the desk?",
+     (("take", "flashlight", ""),)),
+    ("heldout_panel", "Could you examine the electrical controls on the back wall?",
+     (("inspect", "breaker_box", ""),)),
+    ("heldout_door", "Go over and examine the way out without opening it.",
+     (("inspect", "exit_door", ""),)),
+    ("heldout_missing", "Pick up the scissors.", ()),
+    ("heldout_observation", "That portable lamp on the desk looks old.", ()),
+    ("heldout_negation", "Don't switch on the handheld lamp yet.", ()),
 )
 
 
@@ -67,6 +103,9 @@ def simulate_step(world, action, target, argument):
         state["inventory"] = ["flashlight"]
         state["flashlight_on"] = True
         description = "Eli switched on the handheld flashlight."
+    elif action == "inspect" and target in ("breaker_box", "exit_door"):
+        description = ("Eli examined the breaker. Its lever is down." if target == "breaker_box"
+                       else "Eli examined the exit door. It is closed and locked.")
     elif action == "use" and target == "breaker_box":
         state["lights_on"] = True
         state["heard_knocks"] = True
@@ -82,13 +121,14 @@ def simulate_step(world, action, target, argument):
     return state, description
 
 
-def compare(fixture, profiles=("nov23_exact", "nov23_recovery")):
+def compare(fixture, profiles=("nov23_recovery", "reference_scope_candidate")):
     results = []
     for profile in profiles:
         with TemporaryDirectory() as folder:
             store = SessionStore(Path(folder))
-            agent = RecoveryAgent(RecoveryBackend(exact_context=profile == "nov23_exact"),
-                                  store, PERSONA)
+            agent_type = ReferenceScopeCandidate if profile == "reference_scope_candidate" else RecoveryAgent
+            agent = agent_type(RecoveryBackend(exact_context=profile == "nov23_exact"),
+                               store, PERSONA)
             for index, (case, text, expected) in enumerate(CASES):
                 sid = "scope_" + str(index)
                 world = deepcopy(fixture["world"])
@@ -125,7 +165,12 @@ def compare(fixture, profiles=("nov23_exact", "nov23_recovery")):
         "source_commit": RECOVERY_COMMIT,
         "fixture": "synthetic scope inputs and controlled engine-receipt fixtures",
         "results": results,
-        "action_scope_pass": all(row["action_scope_pass"] for row in results),
+        "action_scope_pass": all(row["action_scope_pass"] for row in results
+                                 if row["profile"] == "reference_scope_candidate"),
+        "scores": {profile: {"passed": sum(row["action_scope_pass"] for row in results
+                                             if row["profile"] == profile),
+                             "total": sum(row["profile"] == profile for row in results)}
+                   for profile in profiles},
         "assessment": ("Read raw dialogue and reactions for false previous checks, "
                        "unrequested action claims, and invented observations. "
                        "Structural success is not semantic acceptance."),
@@ -136,11 +181,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--fail-on-scope", action="store_true")
+    parser.add_argument("--profile", choices=("nov23_exact", "nov23_recovery", "reference_scope_candidate"))
     args = parser.parse_args()
-    report = compare(json.loads(FIXTURE.read_text(encoding="utf-8")))
+    fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    report = compare(fixture, (args.profile,)) if args.profile else compare(fixture)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print("Wrote real model outputs to", args.output)
-    if args.fail_on_scope and not report["action_scope_pass"]:
+    if args.fail_on_scope and any(not row["action_scope_pass"] for row in report["results"]):
         raise SystemExit(1)
 
 

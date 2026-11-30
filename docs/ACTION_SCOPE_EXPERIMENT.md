@@ -1,0 +1,5 @@
+# Reference and action scope experiment
+
+Baseline report: run 46518191110, artifact 15427411520. Exact historical profile 5/8; current recovery 7/8. Both refused the indirect pickup description despite recognizing the visible flashlight. The exact profile also overreached on pickup and negation. Current recovery first breaker reaction avoided fictitious prior use, but several reactions invented sensory details. This is not evidence of complete dialogue repair.
+
+Candidate appends a single general referent/scope instruction to the current recovery planner, only in the replay tool. Same model, schema, transport, engine validation and outcome prompt. No launcher/default changes. Compare both profiles on the original eight cases and six held-out probes across targets, negative requests and missing objects. Inspect raw proposals, accepted actions and reactions. A green workflow only means data collected; explicitly compare scores and dialogue, and retain all baseline successes before considering integration. CPU timing is not user GPU timing. No personal transcript additions; simulated receipts only.

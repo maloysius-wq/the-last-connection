@@ -17,6 +17,10 @@ jobs:
   compare:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [nov23_recovery, reference_scope_candidate]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -46,11 +50,11 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:8877/health
-          python -m tools.replay_action_scope --output report.json --fail-on-scope
+          python -m tools.replay_action_scope --profile ${{ matrix.profile }} --output report.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: gguf-action-scope-replay
+          name: gguf-action-scope-${{ matrix.profile }}
           path: |
             report.json
             server.log
