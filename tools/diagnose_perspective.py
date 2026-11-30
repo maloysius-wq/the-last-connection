@@ -8,7 +8,7 @@ from urllib.request import Request, urlopen
 from ai_bridge.agent import SessionStore
 from ai_bridge.recovery import RecoveryAgent, RecoveryBackend
 from ai_bridge.recovery_54b8.goals import GOAL_SCHEMA
-from ai_bridge.perspective_frame import FRAME_SCHEMA, frame_messages, render_messages
+from ai_bridge.perspective_frame import FRAME_SCHEMA, frame_messages, render_messages, writer_messages
 
 ROOT = Path(__file__).resolve().parents[1]
 WORLD = json.loads((ROOT / "tests/fixtures/recovery_dialogue_1796055767.json").read_text())["world"]
@@ -38,7 +38,7 @@ def call(messages, schema, seed):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--variant", choices=["neutral", "plain", "recovery", "frame", "render"], required=True)
+    parser.add_argument("--variant", choices=["neutral", "plain", "recovery", "frame", "render", "writer"], required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     results = []
@@ -46,9 +46,12 @@ def main():
         agent = RecoveryAgent(RecoveryBackend(), SessionStore(Path(folder)), ROOT / "data/characters/eli.json")
         evidence = agent.original._perceived_world(WORLD)
         for name, history, latest in CASES:
-            if args.variant in ("neutral", "plain") and name in ("compound", "hypothetical"):
+            if args.variant in ("neutral", "plain", "writer") and name in ("compound", "hypothetical"):
                 continue
-            if args.variant == "recovery":
+            if args.variant == "writer":
+                meaning = {"greeting": "", "remote_report": "The player says they are trapped in a separate room and see Eli on a screen there. They ask how Eli arrived in his room.", "other_report": "The player says they are in a separate room with a radio and a red chair, hear Eli through that radio, and ask what Eli remembers."}[name]
+                messages, schema = writer_messages(history, latest, evidence, {"player_report": meaning, "player_request": "conversation"}), None
+            elif args.variant == "recovery":
                 messages = agent.original._messages({"history": history, "facts": []}, latest, goal=True, world=WORLD)
                 schema = GOAL_SCHEMA
             elif args.variant in ("frame", "render"):

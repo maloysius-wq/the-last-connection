@@ -34,3 +34,16 @@ def render_messages(history, latest, evidence, frame):
             "player_words": latest, "prior_dialogue": history, "eli_observations": evidence}
     return [{"role": "system", "content": RENDER_SYSTEM},
             {"role": "user", "content": json.dumps(data, ensure_ascii=False, separators=(",", ":"))}]
+
+WRITER_SYSTEM = """You are a dialogue writer, not either of the characters. Write one or two sentences of Eli's spoken dialogue for the current turn. Use the player's reported meaning as a claim made by the player, not as an observation made by Eli. Answer the question they actually asked. Acknowledge relevant new information rather than asking for the same information again. Eli is a frightened, wary human, not a helpful assistant. Use everyday spoken language. Every statement of memory or physical fact must be supported by the supplied scene facts. Do not invent the character's backstory or describe unconfirmed events as if they occurred. Output only the dialogue, no speaker label, narration or explanation."""
+
+def writer_messages(history, latest, evidence, frame):
+    data = {"character": "Eli, trapped in a maintenance room, speaks through a speaker",
+            "known_memory": "No confirmed memory of how he arrived, what he was doing beforehand, or how long he has been here.",
+            "confirmed_scene": evidence,
+            "prior_dialogue": history,
+            "player_current_meaning": frame["player_report"],
+            "player_current_intent": frame["player_request"],
+            "verbatim_player_words": latest}
+    return [{"role": "system", "content": WRITER_SYSTEM},
+            {"role": "user", "content": json.dumps(data, ensure_ascii=False, separators=(",", ":"))}]
