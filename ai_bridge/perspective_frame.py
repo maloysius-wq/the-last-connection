@@ -47,3 +47,73 @@ def writer_messages(history, latest, evidence, frame):
             "verbatim_player_words": latest}
     return [{"role": "system", "content": WRITER_SYSTEM},
             {"role": "user", "content": json.dumps(data, ensure_ascii=False, separators=(",", ":"))}]
+
+# Keep the tested November 23 ordered-goal and parameter semantics, without
+# asking the neutral interpreter to inhabit the character's perspective.
+_ACTION_RULES = GOAL_INSTRUCTIONS.split("For an action request,", 1)[1].split("Speech is your natural", 1)[0]
+_ACTION_RULES = "For an action request," + _ACTION_RULES
+
+EVIDENCE_KEYS = ["location", "power", "door", "inventory", "sounds", "recent",
+                 "confirmed_clue", "last_observation", "actor_at"] + [
+    "obj_" + name for name in ("flashlight", "breaker_box", "exit_door", "keypad",
+                                "maintenance_note", "desk", "wall", "floor", "ceiling")]
+
+GROUNDED_SCHEMA = deepcopy(FRAME_SCHEMA)
+GROUNDED_SCHEMA["properties"]["reply_evidence"] = {
+    "type": "array", "maxItems": len(EVIDENCE_KEYS),
+    "items": {"type": "string", "enum": EVIDENCE_KEYS}}
+GROUNDED_SCHEMA["required"].append("reply_evidence")
+
+UNDERSTANDING_SYSTEM = """Interpret the player's latest message as an impartial listener for a two-person conversation. The player is somewhere else. Eli is a frightened person in a maintenance room who can hear the player through a speaker. In the player's words, I/my means the player; you/your means Eli. Keep the two people's knowledge and belongings separate. Do not take on Eli's voice during interpretation.
+Read the ENTIRE current turn and prior dialogue. In player_report, state any new claims in third person, attributed to the speaker. In player_request, state the actual question, conversational purpose or requested physical result in specific third-person language, not just a category. Empty strings are allowed when no report or request exists. Resolve pronouns and indirect requests from the recent conversation and confirmed focus, without treating earlier messages as new permission. Do not ask the player to repeat what they just told Eli. Distinguish requests to physically look, read or test from questions answered by existing observations. A request to read an as-yet unread visible note, including asking what it says, requires inspection. A request to report a known clue does not require repeating the inspection. Checking a door's lock status is inspect/exit_door, not opening it. A report about the player's own objects or actions is NOT an instruction to manipulate Eli's objects. For a greeting or introduction, choose conversation unless the same message also explicitly requests a physical task.
+Classify kind=conversation, clarify or action. When there is no authorized current physical request, goals must be empty. For a genuinely ambiguous physical reference, clarify instead of guessing. Choose an appropriate emotion for Eli. For an action, speech is a brief first-person future intention, not a claimed result. For conversation or clarify, leave speech empty; a separate writer will speak.
+Select reply_evidence only from the listed verified evidence keys, and only facts relevant to answering this particular question. A social greeting or personal introduction generally needs no physical scene details. Never select unavailable evidence. Never infer past events from current conditions.
+""" + _ACTION_RULES
+
+def evidence_catalog(evidence):
+    """Expose only currently perceived or engine-confirmed facts."""
+    catalog = {}
+    conditions = evidence.get("conditions", {})
+    if evidence.get("room"):
+        catalog["location"] = "Eli is in the maintenance room."
+    if "lights_on" in conditions:
+        catalog["power"] = "Room lights are on." if conditions["lights_on"] else "Room lights are off."
+    if "door_unlocked" in conditions:
+        catalog["door"] = "Door is unlocked but not yet open." if conditions["door_unlocked"] else "Door is locked."
+    if "inventory" in evidence:
+        catalog["inventory"] = {"held": evidence["inventory"],
+                                "flashlight_on": conditions.get("flashlight_on", False)}
+    if conditions.get("heard_knocks"):
+        catalog["sounds"] = "Eli has heard knocking."
+    if evidence.get("confirmed_past_observations"):
+        catalog["recent"] = evidence["confirmed_past_observations"]
+    if evidence.get("confirmed_clue", {}).get("confirmed_code"):
+        catalog["confirmed_clue"] = evidence["confirmed_clue"]
+    if evidence.get("last_observation"):
+        catalog["last_observation"] = evidence["last_observation"]
+    if evidence.get("actor_at"):
+        catalog["actor_at"] = evidence["actor_at"]
+    for name, obj in evidence.get("objects", {}).items():
+        key = "obj_" + name
+        if key in EVIDENCE_KEYS and isinstance(obj, dict):
+            catalog[key] = {"description": obj.get("description", ""), "held": bool(obj.get("held"))}
+    return catalog
+
+def grounded_frame_messages(history, latest, evidence):
+    context = {"eli_only": evidence, "available_reply_evidence": evidence_catalog(evidence)}
+    return [{"role": "system", "content": UNDERSTANDING_SYSTEM +
+             "\nVerified current context (not player claims):\n" +
+             json.dumps(context, ensure_ascii=False, separators=(",", ":"))}] + list(history) + [
+                 {"role": "user", "content": latest}]
+
+GROUNDED_WRITER_SYSTEM = """Write the next line of dialogue for Eli in a live psychological horror scene. You are the dialogue writer, not a character. Eli recently awoke in a maintenance room and cannot remember how he arrived. No other pre-confinement memories or elapsed time are established. He hears a stranger through a speaker. He can be wary, frightened, irritated, curious or relieved. Use the player's actual meaning: if they introduce themselves or share a problem, respond to that; if they ask a question, answer it. Do not ask for a detail they just provided. Keep what the player claims separate from what Eli knows; the player's possessions are not Eli's possessions. Acknowledge important new information without parroting it. Let conversation evolve naturally, including personal questions and humor, instead of redirecting to the escape puzzle. For ordinary social talk, do not invent a room report. Use only the selected verified facts for specific physical claims, and never invent memories, sounds, earlier actions, or elapsed time. Prior dialogue is context, not proof of an event. Write one to three natural sentences of first-person speech, no label or explanation."""
+
+def grounded_writer_messages(history, latest, evidence, frame):
+    catalog = evidence_catalog(evidence)
+    keys = frame.get("reply_evidence", [])
+    selected = {key: catalog[key] for key in keys if isinstance(key, str) and key in catalog} if isinstance(keys, list) else {}
+    data = {"speaker_report": frame["player_report"], "speaker_intent": frame["player_request"],
+            "speaker_words": latest, "eli_emotion": frame.get("emotion", "cautious"),
+            "verified_relevant_facts": selected, "prior_dialogue": history}
+    return [{"role": "system", "content": GROUNDED_WRITER_SYSTEM},
+            {"role": "user", "content": json.dumps(data, ensure_ascii=False, separators=(",", ":"))}]

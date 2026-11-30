@@ -169,6 +169,17 @@ class RecoveryTests(unittest.TestCase):
         self.assertNotIn("Discard this planner draft.", json.dumps(self.store.load("frame")["history"]))
         self.assertFalse(self.store.load("frame")["facts"])
 
+    def test_writer_receives_only_selected_verified_evidence(self):
+        from ai_bridge.perspective_frame import grounded_writer_messages
+        evidence = self.agent.original._perceived_world(FIXTURE["world"])
+        frame = {"player_report": "", "player_request": "Greet Eli", "reply_evidence": []}
+        message = grounded_writer_messages([], "Hello Eli.", evidence, frame)[-1]
+        self.assertEqual(json.loads(message["content"])["verified_relevant_facts"], {})
+        frame["reply_evidence"] = ["obj_flashlight", "sounds", "confirmed_clue", "unavailable"]
+        facts = json.loads(grounded_writer_messages([], "What is on the desk?", evidence, frame)[-1]["content"])["verified_relevant_facts"]
+        self.assertEqual(set(facts), {"obj_flashlight"})
+        self.assertIn("flashlight", facts["obj_flashlight"]["description"])
+
     def test_frame_action_uses_existing_validator_without_render(self):
         backend = build_dialogue_backend({"dialogue_profile": "perspective_frame"})
         agent = RecoveryAgent(backend, self.store, PERSONA)

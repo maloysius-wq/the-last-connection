@@ -5,6 +5,8 @@ on:
       - '.github/workflows/real_gguf_perspective.yml'
       - 'tools/diagnose_perspective.py'
       - 'ai_bridge/perspective_frame.py'
+      - 'ai_bridge/recovery.py'
+      - 'portable/launcher.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [writer]
+        variant: [grounded_conversation, grounded_actions]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
