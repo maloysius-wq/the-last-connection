@@ -42,7 +42,7 @@ func _run() -> void:
     _expect(world.eli_visual.skeleton.get_bone_count() >= 20, "Eli uses a real skeletal rig")
     _expect(world.eli_visual.active_clip == "idle", "Eli starts with animated idle")
     _expect(world.eli_visual.hand_socket != null, "Rig has a right-hand attachment")
-    _expect(absf(world.eli_visual.normalized_height - 1.90) < 0.02, "Eli has adult standing height")
+    _expect(absf(world.eli_visual.normalized_height - 2.20) < 0.02, "Eli has the larger requested standing height")
     _expect(absf(world.eli_visual.normalized_floor) < 0.02, "Eli's rest mesh is aligned to the floor")
     _expect(world.actor.scale.is_equal_approx(Vector3.ONE), "Actor movement coordinates remain unscaled")
     if is_instance_valid(world.held_flashlight):

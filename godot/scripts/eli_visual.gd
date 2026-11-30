@@ -2,8 +2,8 @@ extends Node3D
 ## Presentation only. The World node owns translation, inventory and all outcomes.
 ## Imported model faces +Z. The visual controller never moves the actor root.
 const ASSET_PATH := "res://art/characters/eli.glb"
-## World units are meters. Normalize the imported asset to adult proportions.
-const TARGET_HEIGHT := 1.90
+## World units are meters. Increase the measured 2.0m imported rest bounds by 10% to match the oversized room proportions.
+const TARGET_HEIGHT := 2.20
 var model_scale_factor := 1.0
 var normalized_height := 0.0
 var normalized_floor := 0.0
