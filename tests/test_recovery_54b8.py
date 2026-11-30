@@ -103,6 +103,20 @@ class RecoveryTests(unittest.TestCase):
         self.assertNotRegex(messages[0]["content"].lower(), r"\b(?:screens?|cameras?|monitors?|surveillance)\b")
         self.assertIn("Understand what they report separately from whether you believe it", messages[0]["content"])
 
+    def test_remote_report_attribution_context_and_unchanged_user_turn(self):
+        state = {"history": [
+            {"role": "user", "content": "Hello Eli."},
+            {"role": "assistant", "content": "Who are you?"}], "facts": []}
+        claim = "I'm in another room where I can see you on a display. I'm here to help you escape."
+        messages = self.agent.original._messages(state, claim, goal=True, world=FIXTURE["world"])
+        self.assertIn("I and my refer to that person, while you and your refer to Eli", messages[0]["content"])
+        self.assertIn("that is their experience, not a claim that you see the same thing", messages[0]["content"])
+        self.assertIn("never attribute them to the other person unless they actually said them", messages[0]["content"])
+        self.assertIn("A heavy locked door on the back wall.", messages[0]["content"])
+        self.assertEqual(messages[1:3], state["history"])
+        self.assertEqual(messages[-1], {"role": "user", "content": claim})
+        self.assertNotRegex(messages[0]["content"].lower(), r"\b(?:screens?|cameras?|monitors?|surveillance)\b")
+
     def test_outcome_conversation_has_no_privileged_observation_equipment(self):
         state = {"history": [{"role": "user", "content": "Pick up the flashlight."}], "facts": []}
         with patch.object(self.backend, "converse", return_value="I've got it.") as converse:
