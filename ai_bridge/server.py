@@ -7,6 +7,7 @@ import binascii
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import logging
 import time
 from pathlib import Path
 
@@ -19,36 +20,43 @@ ROOT = Path(__file__).resolve().parent.parent
 MAX_BODY = 16_384
 
 
+LOG = logging.getLogger("tlc.bridge")
+
+
 def create_handler(agent: Agent, mode: str, updater=None,
-                   voice: LocalVoiceService | None = None):
+                   voice: LocalVoiceService | None = None, runtime_status=None,
+                   log_directory=None, log_offsets=None):
     prefetch = VoicePrefetch(voice)
     class Handler(BaseHTTPRequestHandler):
+        def _send_bytes(self, code, body, content_type, headers=()):
+            # A dropped peer may fail while writing headers OR body.
+            # Never send a second response or repeat an action after that.
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                for name, value in headers:
+                    self.send_header(name, value)
+                self.end_headers()
+                self.wfile.write(body)
+            except OSError:
+                LOG.warning("Client disconnected while receiving %s; no request replay",
+                            self.path, exc_info=True)
+
         def _send(self, code: int, payload: dict):
-            body = json.dumps(payload).encode("utf-8")
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            return self._send_bytes(code, json.dumps(payload).encode("utf-8"),
+                                    "application/json; charset=utf-8")
 
         def _send_wav(self, pcm_wav: bytes, engine=""):
-            self.send_response(200)
-            self.send_header("Content-Type", "audio/wav")
+            headers = [("Cache-Control", "no-store")]
             if engine in ("native", "native_vulkan", "nano", "nano_cuda", "piper"):
-                self.send_header("X-TLC-Voice-Engine", engine)
-            self.send_header("Content-Length", str(len(pcm_wav)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(pcm_wav)
+                headers.append(("X-TLC-Voice-Engine", engine))
+            return self._send_bytes(200, pcm_wav, "audio/wav", headers)
 
         def _send_zip(self, payload: bytes):
-            self.send_response(200)
-            self.send_header("Content-Type", "application/zip")
-            self.send_header("Content-Disposition", 'attachment; filename="TheLastConnection-Session.zip"')
-            self.send_header("Content-Length", str(len(payload)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(payload)
+            return self._send_bytes(200, payload, "application/zip", [
+                ("Content-Disposition", 'attachment; filename="TheLastConnection-Session.zip"'),
+                ("Cache-Control", "no-store")])
 
         def _read_voice_json(self, maximum: int) -> dict:
             if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
@@ -75,8 +83,10 @@ def create_handler(agent: Agent, mode: str, updater=None,
                 })
             if self.path == "/api/health":
                 ready = voice.status() if voice is not None else {}
+                local = runtime_status() if runtime_status else {"state": "ready"}
                 return self._send(200, {"ok": True, "backend": mode,
-                    "model": MODEL if mode == "ollama" else "mock",
+                    "dialogue_runtime": local,
+                    "model": MODEL if mode == "ollama" else "tlc-eli" if mode == "llama.cpp" else "mock",
                     "voice_ready": bool(ready.get("stt_ready") and ready.get("tts_ready"))})
             return self._send(404, {"error": "Not found"})
 
@@ -95,11 +105,13 @@ def create_handler(agent: Agent, mode: str, updater=None,
                         raise InvalidRequest("Invalid session export request.")
                     archive = build_session_archive(
                         agent.store, data.get("session_id", ""),
-                        data.get("transcript", ""), data.get("world", {}))
+                        data.get("transcript", ""), data.get("world", {}),
+                        log_directory=log_directory, log_offsets=log_offsets)
                     return self._send_zip(archive)
                 except (InvalidRequest, ValueError, TypeError, json.JSONDecodeError) as exc:
                     return self._send(400, {"error": str(exc)[:220]})
                 except (OSError, RuntimeError):
+                    LOG.exception("Session export failed")
                     return self._send(503, {"error": "Local conversation export couldn't be created."})
             if self.path in ("/api/voice/transcribe", "/api/voice/speak", "/api/voice/warmup"):
                 if voice is None:
@@ -147,6 +159,7 @@ def create_handler(agent: Agent, mode: str, updater=None,
                 except (VoiceError, InvalidRequest, ValueError, TypeError, json.JSONDecodeError) as exc:
                     return self._send(400, {"error": str(exc)})
                 except Exception:
+                    LOG.exception("Voice request failed")
                     # Do not spill paths or microphone buffers through HTTP.
                     return self._send(503, {"error": "Local voice processing failed. Text mode is available."})
             if self.path == "/api/update/request":
@@ -181,6 +194,11 @@ def create_handler(agent: Agent, mode: str, updater=None,
                 sid = data.get("session_id", "")
                 ticket = None
                 if self.path == "/api/decide":
+                    local = runtime_status() if runtime_status else {"state": "ready"}
+                    if local["state"] != "ready":
+                        return self._send(503, {"error": "Local dialogue server unavailable",
+                            "category": "restarting" if local["state"] == "restarting" else "unavailable",
+                            "hint": "The launcher can recover an exited model. Review and resend your message when ready. No action was attempted."})
                     options = data.get("voice_prefetch")
                     if isinstance(options, dict) and mode == "llama.cpp":
                         def offer(speech, emotion):
@@ -203,6 +221,7 @@ def create_handler(agent: Agent, mode: str, updater=None,
             except (InvalidRequest, json.JSONDecodeError, ValueError, TypeError) as exc:
                 return self._send(400, {"error": str(exc)})
             except BackendUnavailable as exc:
+                LOG.warning("Local model request failed (%s): %s", exc.category, exc.detail)
                 hint = ("The local model produced invalid output twice. Try your message again."
                         if exc.category == "invalid_json" else
                         "Check the local dialogue server. Restart the game if it is no longer running.")
@@ -210,10 +229,15 @@ def create_handler(agent: Agent, mode: str, updater=None,
                     hint = "Check that Ollama and the configured model are running."
                 return self._send(503, {"error": str(exc), "category": exc.category, "hint": hint})
             except AgentError as exc:
+                LOG.exception("Bridge agent failed")
                 return self._send(500, {"error": str(exc)})
+            except Exception:
+                LOG.exception("Unexpected bridge exception in %s", self.path)
+                return self._send(500, {"error": "Local bridge could not complete the request.",
+                    "category": "bridge_error", "hint": "Check launcher.log. Confirm the room state before trying again."})
 
         def log_message(self, format, *args):
-            print("[AI Bridge]", format % args)
+            LOG.info("[AI Bridge] %s", format % args)
 
     return Handler
 

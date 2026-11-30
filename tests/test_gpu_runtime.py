@@ -79,8 +79,15 @@ class TestGpuRuntime(unittest.TestCase):
             ready=lambda _: True, popen=popen, sleep=lambda _: None)
         self.assertEqual(name, "vulkan")
         self.assertEqual(calls[0][-1], "99")
+        self.assertEqual(calls[0][calls[0].index("--cache-ram") + 1], "0")
         self.assertEqual(failures, [])
         self.assertIsInstance(proc, FakeProc)
+
+    def test_cancelled_startup_does_not_spawn_another_child(self):
+        with self.assertRaises(runtime.RuntimeSetupError):
+            runtime.start_model_server(self.base, self.model, {}, StringIO(),
+                ready=lambda _: True, cancelled=lambda: True,
+                popen=lambda *args, **kw: self.fail("Must not launch after game closes"))
 
     def test_gpu_failure_falls_back_to_cpu(self):
         calls = []

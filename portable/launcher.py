@@ -6,6 +6,8 @@ executable on the selected drive. No system-wide services are installed.
 from __future__ import annotations
 
 import json
+import logging
+import faulthandler
 import os
 import re
 import shutil
@@ -19,7 +21,9 @@ from urllib import request, error
 from ai_bridge.agent import Agent, LlamaCppBackend, SessionStore
 from ai_bridge.recovery import RecoveryAgent, RecoveryBackend, RECOVERY_PROFILE
 from ai_bridge.server import create_handler
-from ai_bridge.voice import LocalVoiceService, VoiceError, VoiceUnavailable
+from ai_bridge.voice import LocalVoiceService, VoiceError, VoiceUnavailable, resolve_voice_engine
+from portable.supervisor import ModelSupervisor, exit_status, stop_child
+from portable.diagnostics import begin_launch
 from portable.runtime import (RuntimeSetupError, download_default_model, runtime_candidates,
                               start_model_server, MODEL_FILENAME)
 from portable.update_service import UpdateService, TAG_RE
@@ -192,18 +196,18 @@ def warm_selected_voice(service, settings: dict) -> dict:
             report["reason"] = "speech disabled by saved preference"
         else:
             available = service.status()
-            if engine == "piper" or (engine == "auto" and not available["nano_ready"]
-                                      and available["piper_ready"]):
+            selected = resolve_voice_engine(engine, available)
+            if selected == "piper":
                 # Piper and Whisper are per-request CLI processes, not persistent
                 # models: no retained inference state to warm before launch.
                 if not available["piper_ready"]:
                     raise VoiceUnavailable("Piper is not installed.")
                 report.update(status="not_required", engine="piper")
-            elif engine == "auto" and not available["nano_ready"] and not available["tts_ready"]:
+            elif selected == "auto" and not available["tts_ready"]:
                 report["reason"] = "optional voice not installed"
             else:
-                service.synthesize("I'm listening.", "calm", warmup_only=True, **options)
-                expected = "nano" if engine == "auto" else engine
+                service.synthesize("I'm listening.", "calm", warmup_only=True, **dict(options, engine=selected))
+                expected = "nano" if selected in ("auto", "nano_cpu") else selected
                 if service.last_engine != expected:
                     raise VoiceUnavailable("Selected voice did not report readiness.")
                 report.update(status="ready", engine=expected)
@@ -391,12 +395,17 @@ def main() -> int:
 
     # This is intentionally a single-use owner: all children stop when game closes.
     windows_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    log_offsets = {name: (logs / name).stat().st_size if (logs / name).is_file() else 0
+                   for name in ("llama-server.log", "game.log", "launcher.log")}
+    if LAUNCH_OFFSETS:
+        log_offsets = dict(LAUNCH_OFFSETS)
     model_log = (logs / "llama-server.log").open("a", encoding="utf-8")
     env = os.environ.copy()
     env["TEMP"] = str(base / "temp")
     env["TMP"] = str(base / "temp")
     (base / "temp").mkdir(exist_ok=True)
     server_proc = None
+    supervisor = None
     bridge = None
     bridge_thread = None
     voice_service = None
@@ -461,14 +470,17 @@ def main() -> int:
         voice_service.startup_report = voice_report
         model_log.write("\n[The Last Connection] Voice startup: " + json.dumps(voice_report) + "\n")
         model_log.flush()
-        (logs / "runtime-status.json").write_text(json.dumps({
-            "dialogue_profile": dialogue_profile,
-            "dialogue_warmup": dialogue_warmup,
-            "voice_warmup": voice_report,
-            "acceleration": acceleration,
-            "gpu_active": acceleration.startswith("vulkan"),
-            "failed_attempts": failed_attempts,
-        }, indent=2), encoding="utf-8")
+        def restart_model(cancelled):
+            return start_model_server(base, model, config, model_log, _ready,
+                                      env=env, cancelled=cancelled)
+        supervisor = ModelSupervisor(server_proc, acceleration, restart_model,
+            logs / "runtime-status.json", {
+                "dialogue_profile": dialogue_profile,
+                "dialogue_warmup": dialogue_warmup,
+                "voice_warmup": voice_report,
+                "cache_ram_mib": config.get("cache_ram_mib", 0),
+                "failed_attempts": failed_attempts,
+            })
 
         if voice_report["status"] == "cancelled":
             return 1
@@ -478,32 +490,55 @@ def main() -> int:
         if splash:
             splash.destroy()
             splash = None
-        bridge = ThreadingHTTPServer(("127.0.0.1", 8765),
-                                     create_handler(agent, "llama.cpp", updater=UpdateService(base),
-                                                    voice=voice_service))
-        bridge_thread = threading.Thread(target=bridge.serve_forever, daemon=True)
-        bridge_thread.start()
+        handler = create_handler(agent, "llama.cpp", updater=UpdateService(base),
+                                 voice=voice_service, runtime_status=supervisor.status,
+                                 log_directory=logs, log_offsets=log_offsets)
+        def start_bridge():
+            instance = ThreadingHTTPServer(("127.0.0.1", 8765), handler)
+            thread = threading.Thread(target=instance.serve_forever, daemon=True,
+                                      name="local-http-bridge")
+            thread.start()
+            logging.info("Local bridge listening on port 8765")
+            return instance, thread
+        bridge, bridge_thread = start_bridge()
         with (logs / "game.log").open("a", encoding="utf-8") as game_log:
             child = subprocess.Popen([str(game)], cwd=str(base), env=env, stdout=game_log,
                                      stderr=subprocess.STDOUT)
+            bridge_restarts = 0
+            while child.poll() is None:
+                supervisor.tick(child)
+                if child.poll() is not None:
+                    break
+                if not bridge_thread.is_alive() and bridge_restarts < 1:
+                    logging.error("Bridge serving thread exited; rebuilding local listener")
+                    bridge.server_close()
+                    bridge_restarts += 1
+                    try:
+                        bridge, bridge_thread = start_bridge()
+                    except OSError:
+                        logging.exception("Bridge restart failed")
+                try:
+                    child.wait(timeout=0.5)
+                except subprocess.TimeoutExpired:
+                    pass
             game_exit_code = child.wait()
+            supervisor.game_exited(game_exit_code)
     finally:
         if splash:
             splash.destroy()
         if voice_service:
             voice_service.close()
         if bridge:
-            bridge.shutdown()
+            if bridge_thread and bridge_thread.is_alive():
+                bridge.shutdown()
             bridge.server_close()
         if bridge_thread:
             bridge_thread.join(timeout=5)
-        if server_proc and server_proc.poll() is None:
-            server_proc.terminate()
-            try:
-                server_proc.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                server_proc.kill()
-                server_proc.wait(timeout=8)
+        if supervisor:
+            supervisor.close()
+        elif server_proc:
+            stop_child(server_proc)
+            logging.info("Model child stopped: %s", exit_status(server_proc.poll()))
         model_log.close()
 
     # All game/AI processes and their file handles are now stopped. The separate
@@ -521,9 +556,37 @@ def main() -> int:
     return game_exit_code
 
 
+LAUNCH_OFFSETS = {}
+
+
+def run_logged():
+    """PyInstaller --windowed has no console; preserve exceptions and exit codes."""
+    global LAUNCH_OFFSETS
+    logs = app_directory() / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    path = logs / "launcher.log"
+    LAUNCH_OFFSETS = begin_launch(logs)
+    with path.open("a", encoding="utf-8", buffering=1) as output:
+        original_out, original_err = sys.stdout, sys.stderr
+        sys.stdout = sys.stderr = output
+        logging.basicConfig(stream=output, level=logging.INFO,
+                            format="%(asctime)s %(levelname)s %(threadName)s %(message)s",
+                            force=True)
+        faulthandler.enable(file=output, all_threads=True)
+        code = 1
+        try:
+            logging.info("Launcher started (pid=%s)", os.getpid())
+            code = main()
+        except Exception as exc:
+            logging.exception("Launcher failed")
+            notify(f"Local game runtime failed:\n\n{exc}\n\nSee logs/launcher.log.", error=True)
+        finally:
+            logging.info("Launcher exiting: %s", exit_status(code))
+            faulthandler.disable()
+            logging.shutdown()
+            sys.stdout, sys.stderr = original_out, original_err
+        return code
+
+
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (OSError, ValueError, PortableSetupError, RuntimeSetupError) as exc:
-        notify(f"Unable to start the portable game:\n\n{exc}", error=True)
-        sys.exit(1)
+    sys.exit(run_logged())

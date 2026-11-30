@@ -97,6 +97,19 @@ def clean_transcript(text: str) -> str:
     return joined[:600].strip()
 
 
+def resolve_voice_engine(engine, availability):
+    """Identical automatic engine policy for preflight and synthesis."""
+    if engine != "auto":
+        return engine
+    if availability.get("nano_cuda_ready"):
+        return "nano_cuda"
+    if availability.get("nano_ready"):
+        return "nano_cpu"
+    if availability.get("piper_ready"):
+        return "piper"
+    return "auto"
+
+
 class LocalVoiceService:
     """Runtime paths are always derived from the user's portable game folder."""
 
@@ -239,7 +252,8 @@ class LocalVoiceService:
         return transcript
 
     def synthesize(self, spoken: str, emotion: str = "calm", *, profile="default", threads=0, engine="auto", warmup_only=False) -> bytes:
-        if not self.status()["tts_ready"]:
+        availability = self.status()
+        if not availability["tts_ready"]:
             raise VoiceUnavailable("Eli's offline voice isn't installed; subtitles remain available.")
         if not isinstance(spoken, str) or not 1 <= len(spoken.strip()) <= MAX_TTS_CHARS:
             raise VoiceError("Speech text is empty or too long.")
@@ -251,9 +265,10 @@ class LocalVoiceService:
             raise VoiceError("Unknown local voice profile.")
         if type(threads) is not int or not 0 <= threads <= 32:
             raise VoiceError("Voice threads must be between 0 and 32.")
-        if engine not in ("auto", "piper", "native", "native_vulkan", "nano_cuda"):
+        if engine not in ("auto", "nano_cpu", "piper", "native", "native_vulkan", "nano_cuda"):
             raise VoiceError("Unknown local voice engine.")
-        if warmup_only and engine not in ("auto", "nano_cuda", "native", "native_vulkan"):
+        engine = resolve_voice_engine(engine, availability)
+        if warmup_only and engine not in ("auto", "nano_cpu", "nano_cuda", "native", "native_vulkan"):
             raise VoiceError("Only persistent Nano engines support startup warmup.")
         if warmup_only:
             # Startup preflight must not warm another engine, disable the

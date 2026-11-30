@@ -3,6 +3,7 @@ extends Control
 
 const BRIDGE_URL := "http://127.0.0.1:8765"
 const SAVE_PATH := "user://tlc_save.cfg"
+const LocalDiagnostics = preload("res://scripts/local_diagnostics.gd")
 
 func _save_path() -> String:
     # Exported portable builds keep progress next to the game on D: rather than AppData on C:.
@@ -379,7 +380,7 @@ func _bridge_failure_reason(result: int, response_code: int, body: PackedByteArr
         return "The local dialogue connection timed out."
     if result != HTTPRequest.RESULT_SUCCESS:
         return "The local dialogue connection was interrupted (connection error " + str(result) + ")."
-    var reply = JSON.parse_string(body.get_string_from_utf8())
+    var reply: Variant = JSON.parse_string(body.get_string_from_utf8()) if not body.is_empty() else null
     if typeof(reply) == TYPE_DICTIONARY:
         var category := str(reply.get("category", ""))
         var hint := str(reply.get("hint", "")).strip_edges().left(220)
@@ -390,6 +391,8 @@ func _bridge_failure_reason(result: int, response_code: int, body: PackedByteArr
                 explanation = "Eli's local model returned an invalid response."
             "timeout":
                 explanation = "The local dialogue model timed out."
+            "restarting":
+                explanation = "The local dialogue model is restarting."
             "transport", "http", "unavailable":
                 explanation = "The local dialogue model is temporarily unavailable."
             _:
@@ -754,22 +757,19 @@ func _export_current_session() -> void:
         PackedStringArray(["Content-Type: application/json", "X-TLC-Export: 1"]),
         HTTPClient.METHOD_POST, body)
     if code != OK:
-        _message("SYSTEM", "Couldn't start local conversation ZIP export.")
-        _end_export()
+        _export_without_bridge("Couldn't reach the local export service.")
 
 
 func _on_session_exported(result: int, code: int, _headers: PackedStringArray,
         bytes: PackedByteArray) -> void:
     if result != HTTPRequest.RESULT_SUCCESS or code != 200:
-        var details = JSON.parse_string(bytes.get_string_from_utf8())
+        var details: Variant = JSON.parse_string(bytes.get_string_from_utf8()) if result == HTTPRequest.RESULT_SUCCESS and not bytes.is_empty() else null
         var error_text := str(details.get("error", "The local export service is unavailable.")
             if typeof(details) == TYPE_DICTIONARY else "The local export service is unavailable.")
-        _message("SYSTEM", "ZIP export failed: " + error_text.left(220))
-        _end_export()
+        _export_without_bridge(error_text.left(220))
         return
     if bytes.size() < 30 or bytes[0] != 80 or bytes[1] != 75:
-        _message("SYSTEM", "ZIP export failed: the bridge returned an invalid archive.")
-        _end_export()
+        _export_without_bridge("The bridge returned an invalid archive.")
         return
     var folder := _export_folder()
     if DirAccess.make_dir_recursive_absolute(folder) != OK:
@@ -789,6 +789,26 @@ func _on_session_exported(result: int, code: int, _headers: PackedStringArray,
     # Open Explorer so the ZIP can be dragged directly into the ChatGPT chat.
     if OS.has_feature("windows"):
         OS.shell_open(folder)
+    _end_export()
+
+
+func _export_without_bridge(reason: String) -> void:
+    var folder := _export_folder()
+    if DirAccess.make_dir_recursive_absolute(folder) != OK:
+        _message("SYSTEM", "Local fallback ZIP failed: couldn't create exports folder.")
+        _end_export()
+        return
+    var path := folder.path_join("TheLastConnection-" + session_id + "-" +
+        str(int(Time.get_unix_time_from_system())) + "-offline.zip")
+    var logs_dir := OS.get_executable_path().get_base_dir().path_join("logs") if OS.has_feature("standalone") else ""
+    var result := LocalDiagnostics.build(path, _save_path().get_base_dir(), logs_dir,
+        session_id, log_view.get_parsed_text(), world.snapshot())
+    if result == OK:
+        _message("SYSTEM", reason + " Saved available diagnostics without the bridge: " + path)
+        if OS.has_feature("windows"):
+            OS.shell_open(folder)
+    else:
+        _message("SYSTEM", "Local fallback ZIP failed (error " + str(result) + ").")
     _end_export()
 
 
@@ -940,7 +960,8 @@ func _start_voice_warmup(data: Dictionary) -> void:
     if text_only or voice_muted or not tts_ready or tts_pending:
         return
     if not ((voice_engine == "nano_cuda" and bool(data.get("nano_cuda_ready", false)))
-            or (voice_engine == "auto" and bool(data.get("nano_ready", false)))):
+            or (voice_engine == "auto" and (bool(data.get("nano_ready", false)) or bool(data.get("nano_cuda_ready", false))))
+            or (voice_engine == "nano_cpu" and bool(data.get("nano_ready", false)))):
         return
     voice_warmup_settings = {"engine": voice_engine, "profile": voice_profile, "threads": voice_threads}
     voice_warmup_active = true
@@ -1210,17 +1231,19 @@ func _build_voice_studio() -> void:
         voice_profile = str(voice_profiles.get_item_metadata(idx))
         _save())
     voice_engine_control = OptionButton.new()
-    voice_engine_control.add_item("Chatterbox Nano CPU (automatic Piper fallback)")
+    voice_engine_control.add_item("Automatic (prefer installed CUDA voice)")
     voice_engine_control.add_item("Piper (fast fallback)")
     voice_engine_control.add_item("Native Nano Q8 CPU (experimental)")
     voice_engine_control.add_item("Native Nano Q8 Vulkan GPU (experimental)")
     voice_engine_control.add_item("Chatterbox Nano CUDA GPU (experimental)")
+    voice_engine_control.add_item("Chatterbox Nano CPU (automatic Piper fallback)")
     voice_engine_control.set_item_disabled(4, true)
+    voice_engine_control.set_item_disabled(5, true)
     voice_engine_control.set_item_disabled(2, true)
     voice_engine_control.set_item_disabled(3, true)
     panel.add_child(voice_engine_control)
     voice_engine_control.item_selected.connect(func(idx: int):
-        voice_engine = ["auto", "piper", "native", "native_vulkan", "nano_cuda"][idx]
+        voice_engine = ["auto", "piper", "native", "native_vulkan", "nano_cuda", "nano_cpu"][idx]
         _save())
     var thread_label := Label.new()
     thread_label.text = "CPU threads (0 = automatic)"
@@ -1291,10 +1314,9 @@ func _open_voice_studio() -> void:
     voice_engine_control.set_item_disabled(3, not vulkan_ready)
     var cuda_ready := bool(voice_status_data.get("nano_cuda_ready", false))
     voice_engine_control.set_item_disabled(4, not cuda_ready)
-    if (voice_engine == "native" and not native_ready) or (voice_engine == "native_vulkan" and not vulkan_ready) or (voice_engine == "nano_cuda" and not cuda_ready):
-        voice_engine = "auto"
-        _save()
-    var engine_index := ["auto", "piper", "native", "native_vulkan", "nano_cuda"].find(voice_engine)
+    voice_engine_control.set_item_disabled(5, not bool(voice_status_data.get("nano_ready", false)))
+    # Temporary status failure must not overwrite the saved engine selection.
+    var engine_index := ["auto", "piper", "native", "native_vulkan", "nano_cuda", "nano_cpu"].find(voice_engine)
     voice_engine_control.select(maxi(0, engine_index))
     voice_fast_control.set_pressed_no_signal(voice_fast)
     voice_studio.popup_centered()

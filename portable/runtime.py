@@ -140,21 +140,28 @@ def runtime_candidates(base: Path, acceleration: str = "auto") -> list[tuple[str
 def start_model_server(base: Path, model: Path, config: dict, log_handle,
                        ready: Callable[[str], bool], progress: Callable[[str], None] | None = None,
                        popen=subprocess.Popen, sleep=time.sleep, startup_timeout: float = 150,
-                       env: dict[str, str] | None = None):
+                       env: dict[str, str] | None = None, cancelled=lambda: False):
     """Try GPU offload, partial GPU offload, then CPU. Return (process, mode).
 
     Never mask a failure with pretend success; only server /health = ok counts.
     """
     mode = config.get("acceleration", "auto")
+    # Disable the RAM-backed snapshot cache that failed to restore in the log.
+    # This does not change live-slot prefix reuse or the context size.
+    cache_ram = config.get("cache_ram_mib", 0)
+    if type(cache_ram) is not int or not 0 <= cache_ram <= 8192:
+        raise RuntimeSetupError("cache_ram_mib must be an integer from 0 to 8192")
     attempts = []
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     for name, exe, layers in runtime_candidates(base, mode):
+        if cancelled():
+            raise RuntimeSetupError("Game closed during model startup")
         if progress:
             progress("Starting " + name + " inference...")
         cmd = [str(exe), "--model", str(model), "--host", "127.0.0.1",
                "--port", "8877", "--alias", "tlc-eli", "--ctx-size", "4096",
-               "--jinja", "--n-gpu-layers", str(layers)]
-        log_handle.write(f"\n[The Last Connection] Attempting {name}, GPU layers={layers}\n")
+               "--jinja", "--cache-ram", str(cache_ram), "--n-gpu-layers", str(layers)]
+        log_handle.write(f"\n[The Last Connection] Attempting {name}, GPU layers={layers}, cache RAM={cache_ram} MiB\n")
         log_handle.flush()
         try:
             proc = popen(cmd, cwd=str(exe.parent), stdout=log_handle,
@@ -166,6 +173,8 @@ def start_model_server(base: Path, model: Path, config: dict, log_handle,
         count = max(1, int(startup_timeout / 0.5))
         succeeded = False
         for _ in range(count):
+            if cancelled():
+                break
             if proc.poll() is not None:
                 attempts.append(f"{name}: exited with code {proc.returncode}")
                 break
@@ -173,7 +182,7 @@ def start_model_server(base: Path, model: Path, config: dict, log_handle,
                 succeeded = True
                 break
             sleep(0.5)
-        if succeeded:
+        if succeeded and not cancelled():
             return proc, name, attempts
         if proc.poll() is None:
             attempts.append(f"{name}: startup timeout")
@@ -183,4 +192,6 @@ def start_model_server(base: Path, model: Path, config: dict, log_handle,
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=5)
+        if cancelled():
+            raise RuntimeSetupError("Game closed during model startup")
     raise RuntimeSetupError("Unable to start local AI on GPU or CPU. Check logs/llama-server.log. " + "; ".join(attempts))

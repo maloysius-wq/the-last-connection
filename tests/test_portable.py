@@ -120,6 +120,32 @@ class TestPortable(unittest.TestCase):
         voice.synthesize.assert_called_once_with("I'm listening.", "calm", warmup_only=True,
                                                 engine="nano_cuda", profile="default", threads=8)
 
+    def test_auto_preflight_prefers_installed_cuda_and_keeps_saved_preference(self):
+        voice = Mock()
+        voice.status.return_value = {"nano_ready": True, "nano_cuda_ready": True,
+                                     "piper_ready": True, "tts_ready": True}
+        voice.last_engine = "nano_cuda"
+        settings = read_voice_settings(self.root / "missing")
+        report = warm_selected_voice(voice, settings)
+        self.assertEqual(report["status"], "ready")
+        self.assertEqual(report["engine"], "nano_cuda")
+        self.assertEqual(report["settings"]["engine"], "auto")
+        voice.synthesize.assert_called_once_with("I'm listening.", "calm", warmup_only=True,
+                                                engine="nano_cuda", profile="default", threads=0)
+        self.assertEqual(settings["engine"], "auto")
+
+    def test_explicit_cpu_warms_cpu_even_if_cuda_installed(self):
+        voice = Mock()
+        voice.status.return_value = {"nano_ready": True, "nano_cuda_ready": True,
+                                     "piper_ready": True, "tts_ready": True}
+        voice.last_engine = "nano"
+        settings = dict(read_voice_settings(self.root / "missing"), engine="nano_cpu")
+        report = warm_selected_voice(voice, settings)
+        self.assertEqual(report["status"], "ready")
+        self.assertEqual(report["engine"], "nano")
+        voice.synthesize.assert_called_once_with("I'm listening.", "calm", warmup_only=True,
+                                                engine="nano_cpu", profile="default", threads=0)
+
     def test_muted_voice_never_initializes(self):
         voice = Mock()
         settings = dict(read_voice_settings(self.root / "missing"), muted=True)
