@@ -1,0 +1,3 @@
+# Frozen recovery blobs must remain byte-identical on Windows and Linux.
+ai_bridge/recovery_54b8/** -text
+data/characters/eli_54b8.json -text

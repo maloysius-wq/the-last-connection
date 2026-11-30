@@ -27,7 +27,7 @@ def sse(raw=RAW, done=True):
 
 class PerformanceTests(unittest.TestCase):
     def test_quality_baseline_ignores_old_performance_switches(self):
-        backend = build_dialogue_backend({"compact_dialogue": True, "stream_dialogue": True,
+        backend = build_dialogue_backend({"dialogue_profile": "quality_baseline", "compact_dialogue": True, "stream_dialogue": True,
                                           "reuse_prompt_chunks": True})
         canonical = expand_compact_goal(RAW)
         reply = json.dumps({"choices": [{"message": {"content": json.dumps(canonical)},
@@ -45,8 +45,8 @@ class PerformanceTests(unittest.TestCase):
         self.assertNotIn("n_cache_reuse", body)
         self.assertNotIn("cache_prompt", body)
         self.assertFalse(offers, "No concurrent TTS during baseline inference")
-        self.assertTrue(backend.separate_understanding)
-        self.assertFalse(build_dialogue_backend({"dialogue_profile": "quality_baseline"}).separate_understanding)
+        self.assertFalse(backend.separate_understanding)
+        self.assertTrue(build_dialogue_backend({"dialogue_profile": "separated_dialogue"}).separate_understanding)
 
     def test_experimental_transport_requires_explicit_profile(self):
         backend = build_dialogue_backend({"dialogue_profile": "experimental", "compact_dialogue": True})
