@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import json
+import http.client
 import os
 import time
 from pathlib import Path
@@ -436,8 +437,12 @@ class LlamaCppBackend:
             if not isinstance(answer, str) or not answer.strip():
                 raise ValueError("Empty conversational response")
             return answer
-        except (OSError, error.URLError, ValueError, KeyError, TypeError, IndexError) as exc:
-            raise BackendUnavailable("Local llama.cpp server returned invalid dialogue") from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise BackendUnavailable("Local llama.cpp dialogue connection interrupted",
+                                     category="transport", detail=type(exc).__name__) from exc
+        except (ValueError, KeyError, TypeError, IndexError) as exc:
+            raise BackendUnavailable("Local llama.cpp server returned invalid dialogue",
+                                     category="invalid_json", detail=type(exc).__name__) from exc
 
 
 class MockBackend:
@@ -3179,7 +3184,10 @@ class Agent:
                     speech = self._model_outcome_reply(
                         state, action, target, success, description, world,
                         turn_events=pending, session_id=session_id)
-                except BackendUnavailable:
+                except BackendUnavailable as exc:
+                    self.store.trace(session_id, "outcome_model_error", {
+                        "action": action, "target": target, "category": exc.category,
+                        "detail": exc.detail, "message": str(exc)})
                     # OBSERVATION already displays authoritative facts; do not
                     # replace Eli with a canned phrase or interrupt the queue.
                     speech = ""

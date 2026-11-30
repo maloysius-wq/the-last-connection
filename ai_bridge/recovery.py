@@ -7,6 +7,7 @@ This is a recovery profile, not an assertion of proven model quality.
 from __future__ import annotations
 
 import time
+import http.client
 from pathlib import Path
 
 from .agent import Agent, LlamaCppBackend, BackendUnavailable, Decision
@@ -30,6 +31,9 @@ class RecoveryBackend(LlamaCppBackend):
         except historical.BackendUnavailable as exc:
             raise BackendUnavailable(str(exc), category="historical_backend",
                                      detail=type(exc.__cause__).__name__) from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise BackendUnavailable("Historical model connection interrupted",
+                                     category="transport", detail=type(exc).__name__) from exc
 
 
 class RecoveryAgent(Agent):
