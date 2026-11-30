@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import time
 import http.client
+import json
+from urllib import request
 from pathlib import Path
 
-from .agent import Agent, LlamaCppBackend, BackendUnavailable, Decision
-from .goals import validate_goals, GoalRejected, remove_satisfied_compound_goals
+from .agent import Agent, LlamaCppBackend, BackendUnavailable, Decision, _request_goal_json
+from .goals import validate_goals, GoalRejected, remove_satisfied_compound_goals, known_code_context
+from .perspective_frame import FRAME_SCHEMA, frame_messages, render_messages
 from .recovery_54b8 import agent as historical
 
 RECOVERY_COMMIT = "54b8befb34d4ad806800132c8998c4acf35228c2"
@@ -41,14 +44,20 @@ class GroundedHistoricalAgent(historical.Agent):
 class RecoveryBackend(LlamaCppBackend):
     """Delegate the actual planning HTTP request to the archived backend."""
     def __init__(self, endpoint="http://127.0.0.1:8877/v1/chat/completions", model="tlc-eli",
-                 *, exact_context=False):
+                 *, exact_context=False, perspective_frame=False):
         super().__init__(endpoint=endpoint, model=model, streaming=False,
                          compact=False, canonical_streaming=False, separate_understanding=False)
         self.original = historical.LlamaCppBackend(endpoint=endpoint, model=model)
         self.exact_context = exact_context
-        self.profile = EXACT_PROFILE if exact_context else RECOVERY_PROFILE
+        self.perspective_frame = bool(perspective_frame and not exact_context)
+        self.profile = 'perspective_frame' if self.perspective_frame else (EXACT_PROFILE if exact_context else RECOVERY_PROFILE)
 
     def plan_goals(self, messages, *, on_speech=None):
+        if self.perspective_frame:
+            payload = {'model': self.model, 'messages': messages, 'stream': False,
+                       'temperature': 0.1, 'max_tokens': 620,
+                       'response_format': {'type': 'json_schema', 'schema': FRAME_SCHEMA}}
+            return _request_goal_json(self.endpoint, payload, compact=False)
         try:
             return self.original.plan_goals(messages)
         except historical.BackendUnavailable as exc:
@@ -57,6 +66,24 @@ class RecoveryBackend(LlamaCppBackend):
         except (OSError, http.client.HTTPException) as exc:
             raise BackendUnavailable("Historical model connection interrupted",
                                      category="transport", detail=type(exc).__name__) from exc
+
+    def render_dialogue(self, messages):
+        payload = {"model": self.model, "messages": messages, "stream": False,
+                   "temperature": 0.1, "max_tokens": 180}
+        req = request.Request(self.endpoint, json.dumps(payload).encode("utf-8"),
+                              {"Content-Type": "application/json"}, method="POST")
+        try:
+            with request.urlopen(req, timeout=120) as response:
+                answer = json.load(response)["choices"][0]["message"]["content"]
+            if not isinstance(answer, str) or not answer.strip():
+                raise ValueError("Empty rendered dialogue")
+            return answer
+        except (OSError, http.client.HTTPException) as exc:
+            raise BackendUnavailable("Local dialogue rendering interrupted",
+                                     category="transport", detail=type(exc).__name__) from exc
+        except (ValueError, KeyError, TypeError, IndexError) as exc:
+            raise BackendUnavailable("Local model returned invalid rendered dialogue",
+                                     category="invalid_json", detail=type(exc).__name__) from exc
 
 
 class RecoveryAgent(Agent):
@@ -92,7 +119,24 @@ class RecoveryAgent(Agent):
             messages = (self.original._messages(state, player_text, goal=True, world=world)
                         if not world.get("escaped") else
                         self._messages(state, player_text, dialogue=True, world=world))
+            framed = self.backend.perspective_frame and not world.get("escaped")
+            history, evidence = [], {}
+            if framed:
+                history = [clean for turn in state.get("history", [])[-12:]
+                           if (clean := self._clean_turn(turn)) is not None]
+                evidence = self.original._perceived_world(world)
+                facts = [{"action": f.get("action", ""), "target": f.get("target", ""),
+                          "success": f.get("success") is True,
+                          "description": str(f.get("description", ""))[:400]}
+                         for f in state.get("facts", [])[-6:] if isinstance(f, dict)]
+                if facts:
+                    evidence["confirmed_past_observations"] = facts
+                    evidence["confirmed_clue"] = known_code_context(facts)
+                if state.get("goal_focus"):
+                    evidence["last_confirmed_target"] = state["goal_focus"]
+                messages = frame_messages(history, player_text, evidence)
             started = time.monotonic()
+            model_calls = 1
             try:
                 if world.get("escaped"):
                     raw = {"kind": "conversation", "goals": [],
@@ -108,12 +152,28 @@ class RecoveryAgent(Agent):
             self.store.trace(session_id, "goal_model_proposal", {
                 "proposal": raw, "inference_ms": elapsed, "prompt_chars": sum(
                     len(message["content"]) for message in messages),
-                "prompt_messages": len(messages), "wire_format": "historical_54b8",
+                "prompt_messages": len(messages), "wire_format": "perspective_frame" if framed else "historical_54b8",
                 "streaming": False, "route": self.backend.profile,
                 "source_commit": RECOVERY_COMMIT,
                 "knowledge_context": "archived" if self.backend.exact_context else "firsthand_only"})
             raw = raw if isinstance(raw, dict) else {}
             kind, goals = raw.get("kind"), raw.get("goals")
+            if framed and kind in ("conversation", "clarify") and goals == []:
+                if not all(isinstance(raw.get(k), str) for k in ("player_report", "player_request")):
+                    raise BackendUnavailable("Local model omitted semantic frame", category="invalid_json")
+                try:
+                    rendered = self.backend.render_dialogue(render_messages(history, player_text, evidence, raw))
+                except BackendUnavailable as exc:
+                    self.store.trace(session_id, "goal_model_error", {
+                        "category": exc.category, "detail": exc.detail, "message": str(exc),
+                        "actions": [], "profile": self.backend.profile, "stage": "dialogue_render"})
+                    raise
+                model_calls += 1
+                elapsed = round((time.monotonic() - started) * 1000)
+                self.store.trace(session_id, "goal_dialogue_render", {
+                    "player_report": raw["player_report"], "player_request": raw["player_request"],
+                    "speech": rendered, "total_inference_ms": elapsed})
+                raw = dict(raw, speech=rendered)
             emotion = raw.get("emotion")
             if not isinstance(emotion, str) or emotion not in historical.EMOTION_SET:
                 emotion = "cautious"
@@ -155,7 +215,7 @@ class RecoveryAgent(Agent):
             self.store.save(session_id, state)
             self.store.trace(session_id, "goal_decision", {
                 "actions": list(actions), "speech": result.speech, "status": result.status,
-                "validation_issue": issue, "inference_ms": elapsed, "model_calls": 1,
+                "validation_issue": issue, "inference_ms": elapsed, "model_calls": model_calls,
                 "profile": self.backend.profile, "source_commit": RECOVERY_COMMIT,
                 "structured_social_appraisal": False,
             })
