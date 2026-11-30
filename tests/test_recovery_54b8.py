@@ -153,6 +153,42 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(self.store.load("light")["turn_goals"], list(decision.actions))
         self.assertFalse(self.store.load("light")["facts"])
 
+    def test_frame_render_keeps_private_draft_out_of_history(self):
+        backend = build_dialogue_backend({"dialogue_profile": "perspective_frame"})
+        agent = RecoveryAgent(backend, self.store, PERSONA)
+        raw = {"kind": "conversation", "goals": [], "emotion": "curious",
+               "player_report": "The player is in another room.",
+               "player_request": "conversation", "speech": "Discard this planner draft."}
+        with patch.object(backend, "plan_goals", return_value=raw) as plan, patch.object(backend, "render_dialogue", return_value="I don't remember getting here.") as render:
+            reply = agent.decide("frame", "I'm in another room. How did you get here?", FIXTURE["world"])
+        self.assertEqual(reply.speech, "I don't remember getting here.")
+        self.assertFalse(reply.actions)
+        self.assertEqual(plan.call_count, 1)
+        self.assertEqual(render.call_count, 1)
+        self.assertIn("The player is in another room.", render.call_args.args[0][-1]["content"])
+        self.assertNotIn("Discard this planner draft.", json.dumps(self.store.load("frame")["history"]))
+        self.assertFalse(self.store.load("frame")["facts"])
+
+    def test_frame_action_uses_existing_validator_without_render(self):
+        backend = build_dialogue_backend({"dialogue_profile": "perspective_frame"})
+        agent = RecoveryAgent(backend, self.store, PERSONA)
+        raw = {"kind": "action", "goals": [
+            {"action": "take", "target": "flashlight", "argument": ""},
+            {"action": "use", "target": "flashlight", "argument": "on"},
+            {"action": "use", "target": "breaker_box", "argument": ""}],
+            "emotion": "cautious", "speech": "I'll try.", "player_report": "",
+            "player_request": "action"}
+        with patch.object(backend, "plan_goals", return_value=raw), patch.object(backend, "render_dialogue") as render:
+            reply = agent.decide("frame_action", "Pick up the flashlight, turn it on, and restore power.", FIXTURE["world"])
+        self.assertEqual(len(reply.actions), 3)
+        render.assert_not_called()
+        raw["goals"] = [{"action": "enter_code", "target": "keypad", "argument": "4317"}]
+        with patch.object(backend, "plan_goals", return_value=raw), patch.object(backend, "render_dialogue") as render:
+            reply = agent.decide("frame_bad_code", "Try the code.", FIXTURE["world"])
+        self.assertFalse(reply.actions)
+        self.assertIn("Goal not executed", reply.status)
+        render.assert_not_called()
+
     def test_separated_profile_preserved_for_comparison(self):
         self.assertTrue(build_dialogue_backend({"dialogue_profile": "separated_dialogue"}).separate_understanding)
         self.assertIsInstance(build_dialogue_backend({"compact_dialogue": True}), RecoveryBackend)
