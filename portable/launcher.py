@@ -126,7 +126,8 @@ def build_dialogue_backend(config: dict) -> LlamaCppBackend:
     if profile == "quality_baseline":
         return LlamaCppBackend()
     if profile != "experimental":
-        return RecoveryBackend(exact_context=profile == "nov23_exact")
+        return RecoveryBackend(exact_context=profile == "nov23_exact",
+                               perspective_frame=profile == "perspective_frame")
     return LlamaCppBackend(
         compact=config.get("compact_dialogue", False) is True,
         canonical_streaming=True,

@@ -153,6 +153,54 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(self.store.load("light")["turn_goals"], list(decision.actions))
         self.assertFalse(self.store.load("light")["facts"])
 
+    def test_frame_render_keeps_private_draft_out_of_history(self):
+        backend = build_dialogue_backend({"dialogue_profile": "perspective_frame"})
+        agent = RecoveryAgent(backend, self.store, PERSONA)
+        raw = {"kind": "conversation", "goals": [], "emotion": "curious",
+               "player_report": "The player is in another room.",
+               "player_request": "conversation", "speech": "Discard this planner draft."}
+        with patch.object(backend, "plan_goals", return_value=raw) as plan, patch.object(backend, "render_dialogue", side_effect=["The player is in another room and asks how Eli got here.", "I don't remember getting here."]) as render:
+            reply = agent.decide("frame", "I'm in another room. How did you get here?", FIXTURE["world"])
+        self.assertEqual(reply.speech, "I don't remember getting here.")
+        self.assertFalse(reply.actions)
+        self.assertEqual(plan.call_count, 1)
+        self.assertEqual(render.call_count, 2)
+        self.assertIn("The player is in another room and asks how Eli got here.", render.call_args.args[0][-1]["content"])
+        self.assertNotIn("How did you get here?", render.call_args.args[0][-1]["content"])
+        self.assertNotIn("Discard this planner draft.", json.dumps(self.store.load("frame")["history"]))
+        self.assertFalse(self.store.load("frame")["facts"])
+
+    def test_writer_receives_only_selected_verified_evidence(self):
+        from ai_bridge.perspective_frame import listener_writer_messages
+        evidence = self.agent.original._perceived_world(FIXTURE["world"])
+        frame = {"player_report": "", "player_request": "Greet Eli", "reply_evidence": []}
+        message = listener_writer_messages("The player greets Eli.", evidence, frame)[-1]
+        self.assertEqual(json.loads(message["content"])["verified_relevant_facts"], {})
+        frame["reply_evidence"] = ["obj_flashlight", "sounds", "confirmed_clue", "unavailable"]
+        facts = json.loads(listener_writer_messages("The player asks what is on Eli’s desk.", evidence, frame)[-1]["content"])["verified_relevant_facts"]
+        self.assertEqual(set(facts), {"obj_flashlight"})
+        self.assertIn("flashlight", facts["obj_flashlight"]["description"])
+
+    def test_frame_action_uses_existing_validator_without_render(self):
+        backend = build_dialogue_backend({"dialogue_profile": "perspective_frame"})
+        agent = RecoveryAgent(backend, self.store, PERSONA)
+        raw = {"kind": "action", "goals": [
+            {"action": "take", "target": "flashlight", "argument": ""},
+            {"action": "use", "target": "flashlight", "argument": "on"},
+            {"action": "use", "target": "breaker_box", "argument": ""}],
+            "emotion": "cautious", "speech": "I'll try.", "player_report": "",
+            "player_request": "action"}
+        with patch.object(backend, "plan_goals", return_value=raw), patch.object(backend, "render_dialogue") as render:
+            reply = agent.decide("frame_action", "Pick up the flashlight, turn it on, and restore power.", FIXTURE["world"])
+        self.assertEqual(len(reply.actions), 3)
+        render.assert_not_called()
+        raw["goals"] = [{"action": "enter_code", "target": "keypad", "argument": "4317"}]
+        with patch.object(backend, "plan_goals", return_value=raw), patch.object(backend, "render_dialogue") as render:
+            reply = agent.decide("frame_bad_code", "Try the code.", FIXTURE["world"])
+        self.assertFalse(reply.actions)
+        self.assertIn("Goal not executed", reply.status)
+        render.assert_not_called()
+
     def test_separated_profile_preserved_for_comparison(self):
         self.assertTrue(build_dialogue_backend({"dialogue_profile": "separated_dialogue"}).separate_understanding)
         self.assertIsInstance(build_dialogue_backend({"compact_dialogue": True}), RecoveryBackend)
