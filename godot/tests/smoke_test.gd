@@ -35,6 +35,13 @@ func _run() -> void:
     _expect(world.exit_door_mesh.get_node_or_null("Handle") != null, "Handle follows door visibility")
     _expect(world.get_node_or_null("RoomArt/KeyGlyph0") != null, "Keypad has visible numbered keys")
     _expect(not world.snapshot()["objects"].has("StorageCrate"), "Decorative clutter never creates AI capabilities")
+    _expect(world.eli_visual.ready_model, "Packaged CC0 humanoid model imported")
+    if not world.eli_visual.ready_model:
+        quit(1)
+        return
+    _expect(world.eli_visual.skeleton.get_bone_count() >= 20, "Eli uses a real skeletal rig")
+    _expect(world.eli_visual.active_clip == "idle", "Eli starts with animated idle")
+    _expect(world.eli_visual.hand_socket != null, "Rig has a right-hand attachment")
     # The world smoke test drives actions directly. Disconnect the real
     # terminal's bridge callback so it does not attempt localhost POSTs
     # without a server and interfere with the input-focus test.
@@ -255,6 +262,7 @@ func _run() -> void:
     _expect(moved[2] == true, "Movement to the breaker box completed")
     _expect(world.snapshot().get("actor_at") == "breaker_box",
         "Snapshot reports actual breaker position")
+    _expect(world.eli_visual.active_clip == "idle", "Eli returns to idle after walking")
     _expect(world.actor.position.distance_to(world.object_positions["breaker_box"]) < 0.12,
         "Eli physically reached the breaker box")
     _expect("breaker" in str(world.snapshot().get("last_observation", "")),

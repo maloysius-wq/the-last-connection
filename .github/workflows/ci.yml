@@ -30,6 +30,11 @@ jobs:
           version: 4.5.2
           use-dotnet: false
           include-templates: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Prepare pinned CC0 Eli asset
+        run: python tools/prepare_eli_asset.py
       - name: Import game assets and scripts
         run: godot --headless --path godot --import --quit
       - name: Run real engine smoke tests
