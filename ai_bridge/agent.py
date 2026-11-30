@@ -1235,8 +1235,8 @@ class Agent:
                         "ask for information you could verify yourself, not physical delivery.")
         user_history = [str(turn.get("content", "")) for turn in state.get("history", [])[-12:]
                         if isinstance(turn, dict) and turn.get("role") == "user"]
-        claimed_view = any(re.search(r"\b(?:see|seeing|watch|watching)\b.{0,100}\b(?:screen|monitor|camera)\b|"
-                                     r"\b(?:screen|monitor|camera)\b.{0,100}\b(?:see|seeing|watch|watching)\b",
+        claimed_view = any(re.search(r"\b(?:see|seeing|watch|watching)\b.{0,100}\b(?:screens?|monitors?|cameras?|feeds?)\b|"
+                                     r"\b(?:screens?|monitors?|cameras?|feeds?)\b.{0,100}\b(?:see|seeing|watch|watching)\b",
                                      line, re.I) for line in [*user_history, player_text])
         if claimed_view:
             local_display_denial = re.search(
