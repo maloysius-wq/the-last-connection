@@ -116,7 +116,7 @@ func detail_keypad() -> void:
             var index := row * 3 + column
             var p := Vector3(3.0 + (column - 1) * 0.075, 1.32 - row * 0.061, -3.174)
             box(self, "Key%d" % index, p, Vector3(0.058, 0.047, 0.035), button_color, 0.05)
-            var glyph := str(index + 1) if index < 9 else ["*", "0", "#"][index - 9]
+            var glyph: String = str(index + 1) if index < 9 else str(["*", "0", "#"][index - 9])
             label(self, "KeyGlyph%d" % index, glyph, p + Vector3(0, 0, 0.019), 0.00085, Color("d4d7bf"))
     box(self, "KeypadHood", Vector3(3, 1.51, -3.23), Vector3(0.34, 0.035, 0.29), Color("343b38"), 0.2)
 

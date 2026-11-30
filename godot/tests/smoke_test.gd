@@ -28,7 +28,8 @@ func _run() -> void:
     # Art must be local, separate from gameplay state, and follow power/door flags.
     _expect(world.get_node_or_null("RoomArt/LampDiffuser") != null, "Local practical light fixture exists")
     var floor_art: MeshInstance3D = world.get_node_or_null("TexturedFloor")
-    _expect(floor_art != null and floor_art.material_override.albedo_texture != null,
+    var floor_material: StandardMaterial3D = floor_art.material_override as StandardMaterial3D if floor_art != null else null
+    _expect(floor_material != null and floor_material.albedo_texture != null,
         "Floor uses a bundled texture")
     _expect(world.flashlight_mesh.get_node_or_null("BatteryTube") != null, "Detailed flashlight is bundled")
     _expect(world.exit_door_mesh.get_node_or_null("Handle") != null, "Handle follows door visibility")
@@ -350,7 +351,8 @@ func _run() -> void:
     _expect(world.snapshot()["lights_on"] == true, "Breaker changes lighting state")
     _expect(world.breaker_lever.position.y > 1.5 and world.note_mesh.visible,
         "Restoring power physically raises the switch and reveals the note")
-    _expect(world.room_art.lamp_diffuser.material_override.emission_enabled, "Powered fixture visibly emits light")
+    var lamp_material: StandardMaterial3D = world.room_art.lamp_diffuser.material_override as StandardMaterial3D
+    _expect(lamp_material != null and lamp_material.emission_enabled, "Powered fixture visibly emits light")
     _expect(world.overhead_light.light_energy > 1.0,
         "Power restoration visibly brightens the overhead lights")
     _expect("lever is up" in str(world.snapshot()["objects"]["breaker_box"]["description"]),

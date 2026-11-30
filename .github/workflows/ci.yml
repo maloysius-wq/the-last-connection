@@ -33,4 +33,8 @@ jobs:
       - name: Import game assets and scripts
         run: godot --headless --path godot --import --quit
       - name: Run real engine smoke tests
-        run: godot --headless --path godot --script res://tests/smoke_test.gd
+        timeout-minutes: 4
+        run: |
+          set -o pipefail
+          timeout 180s godot --headless --path godot --script res://tests/smoke_test.gd 2>&1 | tee godot-smoke.log
+          if grep -E "SCRIPT ERROR:|Parse Error:" godot-smoke.log; then exit 1; fi

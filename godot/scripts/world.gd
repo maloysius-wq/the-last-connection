@@ -4,7 +4,7 @@ extends Node3D
 signal action_finished(action: String, target: String, success: bool, description: String)
 
 const RoomArt = preload("res://scripts/room_art.gd")
-var room_art: Node3D
+var room_art: RoomArt
 var inventory: Array[String] = []
 var busy := false
 var breaker_on := false
