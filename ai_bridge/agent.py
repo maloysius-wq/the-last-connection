@@ -138,10 +138,12 @@ def _read_goal_stream(response, deadline, on_speech=None):
                     raise ValueError("Oversized dialogue completion")
                 if on_speech is not None and not offered:
                     fields = _completed_json_fields(content)
-                    if isinstance(fields.get("s"), str) and fields.get("e") in EMOTION_SET:
+                    speech = fields.get("speech", fields.get("s"))
+                    emotion = fields.get("emotion", fields.get("e"))
+                    if isinstance(speech, str) and isinstance(emotion, str) and emotion in EMOTION_SET:
                         offered = True
                         try:
-                            on_speech(fields["s"], fields["e"])
+                            on_speech(speech, emotion)
                         except Exception:
                             # Speculative audio cannot break dialogue.
                             pass
@@ -322,10 +324,11 @@ class LlamaCppBackend:
     The launcher starts the server; this class never downloads or copies weights.
     """
     def __init__(self, endpoint: str = "http://127.0.0.1:8877/v1/chat/completions", model: str = "tlc-eli",
-                 *, compact=False, streaming=True, cache_reuse=64) -> None:
+                 *, compact=False, streaming=True, cache_reuse=64, canonical_streaming=False) -> None:
         self.endpoint, self.model = endpoint, model
         self.compact, self.streaming = compact, streaming
         self.cache_reuse = cache_reuse
+        self.canonical_streaming = canonical_streaming
 
     def prepare_goal_messages(self, messages):
         if not self.compact:
@@ -373,11 +376,11 @@ class LlamaCppBackend:
     def plan_goals(self, messages: list[dict[str, str]], *, on_speech=None) -> dict[str, Any]:
         """Single inference; portable backend uses compact schema and local SSE."""
         payload = {"model": self.model, "messages": self.prepare_goal_messages(messages),
-                   "stream": self.compact and self.streaming,
+                   "stream": self.streaming and (self.compact or self.canonical_streaming),
                    "temperature": 0.1, "max_tokens": 620,
                    "response_format": {"type": "json_schema",
                                        "schema": COMPACT_GOAL_SCHEMA if self.compact else GOAL_SCHEMA}}
-        if self.compact:
+        if self.compact or self.canonical_streaming:
             # Pinned b12551 supports prefix caching and n_cache_reuse KV shifts.
             payload.update(cache_prompt=True, n_cache_reuse=self.cache_reuse)
         return _request_goal_json(self.endpoint, payload, compact=self.compact, on_speech=on_speech)
@@ -1055,6 +1058,10 @@ class Agent:
                 "only_you_can_touch_room_objects": True,
                 "speaker_location_known": False,
                 "your_current_room": self._perceived_world(world),
+                "your_exit_status": ("outside the room" if world.get("escaped") is True else
+                    "inside; exit unlocked but closed" if world.get("door_unlocked") is True else
+                    "confined inside; exit locked" if world.get("door_unlocked") is False and
+                    "exit_door" in world.get("objects", {}) else "not established"),
                 "first_contact": not bool(state.get("history")) and not bool(state.get("facts")),
                 "any_confirmed_physical_actions": bool(state.get("facts")),
                 # Never infer social trust from a count of solved puzzle steps.
@@ -1202,6 +1209,15 @@ class Agent:
         """
         if Agent._repeated_conversation(speech, state):
             return "Your draft repeats a substantial objection or demand instead of answering the latest words."
+        normalized = speech.replace("’", "'").lower()
+        # A direct denial of confinement is incompatible with a locked,
+        # visible exit. Do not reject hopes of escaping or questions.
+        exit_obj = world.get("objects", {}).get("exit_door", {})
+        if (world.get("door_unlocked") is False and not world.get("escaped") and
+                isinstance(exit_obj, dict) and exit_obj.get("visible") is True and
+                re.search(r"\b(?:i'm|i am)\s+(?:really\s+)?not\s+(?:trapped|locked in|stuck here)\b"
+                          r"(?!\s+(?:forever|for good|for long|anymore|like you))", normalized)):
+            return "Your exit is locked and you are confined inside. Do not deny that physical fact; you may question how or why you are here."
         local = {name for name, item in world.get("objects", {}).items()
                  if isinstance(item, dict) and item.get("visible") is True}
         for clause in re.split(r"(?<=[.!?])\s+", speech):
@@ -1222,11 +1238,21 @@ class Agent:
         claimed_view = any(re.search(r"\b(?:see|seeing|watch|watching)\b.{0,100}\b(?:screen|monitor|camera)\b|"
                                      r"\b(?:screen|monitor|camera)\b.{0,100}\b(?:see|seeing|watch|watching)\b",
                                      line, re.I) for line in [*user_history, player_text])
-        if claimed_view and re.search(r"\b(?:not possible|impossible|can't be|cannot be)\b.{0,100}"
-                                      r"\bi\s+(?:don't|do not)\s+have\s+(?:a|the)\s+(?:screen|monitor)\b",
-                                      speech.replace("’", "'"), re.I | re.S):
-            return ("You confused the speaker's reported view with what exists in your own room. "
-                    "Understand their explanation before deciding whether it is credible.")
+        if claimed_view:
+            local_display_denial = re.search(
+                r"\b(?:i\s+(?:don't|do not|can't|cannot)\s+(?:see|have)|"
+                r"there(?:'s| is| are)\s+no)\s+(?:any\s+|a\s+|the\s+)?"
+                r"(?:screens?|monitors?|cameras?|feeds?)\b", normalized)
+            local_denial_as_objection = re.search(
+                r"\b(?:not possible|impossible|can't be|cannot be|"
+                r"you're not in my room|you're not here|i'm not in a room with you|"
+                r"not in the same room|doesn't match|does not match|"
+                r"how do you know|instructions i don't see|not trapped)\b", normalized)
+            if local_display_denial and local_denial_as_objection:
+                return ("You confused the speaker's reported view with what exists in your own room. "
+                        "They describe their own location, not yours. Their claim is unverified, "
+                        "but the absence of equipment here is not evidence against it. "
+                        "Answer what they actually asked.")
         return ""
 
     def _decide_goals(self, session_id: str, player_text: str,
@@ -1254,7 +1280,7 @@ class Agent:
             begin = time.monotonic()
             try:
                 messages = self._messages(state, player_text, goal=True, world=world)
-                if isinstance(self.backend, LlamaCppBackend) and self.backend.compact:
+                if isinstance(self.backend, LlamaCppBackend) and (self.backend.compact or self.backend.canonical_streaming):
                     raw = self.backend.plan_goals(messages, on_speech=on_speech)
                 else:
                     raw = self.backend.plan_goals(messages)
@@ -1270,6 +1296,10 @@ class Agent:
                 "proposal": raw, "inference_ms": elapsed_ms,
                 "prompt_chars": sum(len(message["content"]) for message in messages),
                 "prompt_messages": len(messages),
+                "wire_format": ("compact" if getattr(self.backend, "compact", False) else "canonical"),
+                "streaming": bool(getattr(self.backend, "streaming", False) and
+                                  (getattr(self.backend, "compact", False) or
+                                   getattr(self.backend, "canonical_streaming", False))),
             })
             if not isinstance(raw, dict):
                 raw = {}
@@ -1317,6 +1347,7 @@ class Agent:
                     # the repair failed. Preserve existing emotions/consent.
                     if isinstance(appraisal, dict):
                         appraisal = dict(appraisal, trust=0, stress=0, anger=0,
+                                         willingness="consider", action_motive="none",
                                          boundary_update="", claimed_purpose="unchanged")
             before_relationship, social_changes = self._apply_social_appraisal(
                 state, appraisal)

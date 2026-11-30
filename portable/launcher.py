@@ -403,7 +403,11 @@ def main() -> int:
         # llama.cpp's own load-time warmup does not necessarily exercise
         # the chat endpoint. Generate a tiny discarded completion first.
         loading_notice("Warming up dialogue and prompt cache...")
-        backend = LlamaCppBackend(compact=True, streaming=config.get("stream_dialogue", True) is not False,
+        # Prefer explicit semantic field names for the current small GGUF.
+        # Keep compact output as an explicit comparison option only.
+        backend = LlamaCppBackend(compact=config.get("compact_dialogue", False) is True,
+                                  canonical_streaming=True,
+                                  streaming=config.get("stream_dialogue", True) is not False,
                                   cache_reuse=64 if config.get("reuse_prompt_chunks", True) is not False else 0)
         agent = Agent(backend, SessionStore(saves / "sessions"),
                       resource_directory() / "data" / "characters" / "eli.json")
