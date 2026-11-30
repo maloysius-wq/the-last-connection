@@ -26,6 +26,11 @@ on:
 permissions:
   contents: write
 
+# Only superseded PR builds share a group; main and manual runs remain independent.
+concurrency:
+  group: portable_windows-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-windows:
     runs-on: windows-latest
