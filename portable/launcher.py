@@ -111,13 +111,13 @@ def _ready(url: str) -> bool:
 
 
 def build_dialogue_backend(config: dict) -> LlamaCppBackend:
-    """Default to the pre-optimization canonical, non-streaming request.
+    """Default to separate neutral understanding and natural dialogue.
 
     Old settings cannot silently reactivate the performance experiment.
     Explicit opt-in remains available for a later controlled comparison.
     """
     if config.get("dialogue_profile") != "experimental":
-        return LlamaCppBackend()
+        return LlamaCppBackend(separate_understanding=config.get("dialogue_profile") != "quality_baseline")
     return LlamaCppBackend(
         compact=config.get("compact_dialogue", False) is True,
         canonical_streaming=True,
@@ -421,7 +421,8 @@ def main() -> int:
         # Quality first: use the pre-compression request path by default.
         backend = build_dialogue_backend(config)
         experimental_dialogue = config.get("dialogue_profile") == "experimental"
-        dialogue_profile = "experimental" if experimental_dialogue else "quality_baseline"
+        dialogue_profile = ("experimental" if experimental_dialogue else
+                            "quality_baseline" if not backend.separate_understanding else "separated_dialogue")
         agent = Agent(backend, SessionStore(saves / "sessions"),
                       resource_directory() / "data" / "characters" / "eli.json")
         dialogue_warmup = {"status": "skipped"}

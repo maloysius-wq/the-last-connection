@@ -45,6 +45,8 @@ class PerformanceTests(unittest.TestCase):
         self.assertNotIn("n_cache_reuse", body)
         self.assertNotIn("cache_prompt", body)
         self.assertFalse(offers, "No concurrent TTS during baseline inference")
+        self.assertTrue(backend.separate_understanding)
+        self.assertFalse(build_dialogue_backend({"dialogue_profile": "quality_baseline"}).separate_understanding)
 
     def test_experimental_transport_requires_explicit_profile(self):
         backend = build_dialogue_backend({"dialogue_profile": "experimental", "compact_dialogue": True})
