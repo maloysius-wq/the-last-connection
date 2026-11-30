@@ -17,6 +17,7 @@ import time
 from urllib import request, error
 
 from ai_bridge.agent import Agent, LlamaCppBackend, SessionStore
+from ai_bridge.recovery import RecoveryAgent, RecoveryBackend, RECOVERY_PROFILE
 from ai_bridge.server import create_handler
 from ai_bridge.voice import LocalVoiceService, VoiceError, VoiceUnavailable
 from portable.runtime import (RuntimeSetupError, download_default_model, runtime_candidates,
@@ -111,13 +112,17 @@ def _ready(url: str) -> bool:
 
 
 def build_dialogue_backend(config: dict) -> LlamaCppBackend:
-    """Default to separate neutral understanding and natural dialogue.
+    """Use the pinned November 23 model implementation by default.
 
-    Old settings cannot silently reactivate the performance experiment.
-    Explicit opt-in remains available for a later controlled comparison.
+    Older profiles remain explicitly selectable for controlled local comparison.
     """
-    if config.get("dialogue_profile") != "experimental":
-        return LlamaCppBackend(separate_understanding=config.get("dialogue_profile") != "quality_baseline")
+    profile = config.get("dialogue_profile")
+    if profile == "separated_dialogue":
+        return LlamaCppBackend(separate_understanding=True)
+    if profile == "quality_baseline":
+        return LlamaCppBackend()
+    if profile != "experimental":
+        return RecoveryBackend()
     return LlamaCppBackend(
         compact=config.get("compact_dialogue", False) is True,
         canonical_streaming=True,
@@ -421,10 +426,12 @@ def main() -> int:
         # Quality first: use the pre-compression request path by default.
         backend = build_dialogue_backend(config)
         experimental_dialogue = config.get("dialogue_profile") == "experimental"
-        dialogue_profile = ("experimental" if experimental_dialogue else
+        dialogue_profile = (RECOVERY_PROFILE if isinstance(backend, RecoveryBackend) else
+                            "experimental" if experimental_dialogue else
                             "quality_baseline" if not backend.separate_understanding else "separated_dialogue")
-        agent = Agent(backend, SessionStore(saves / "sessions"),
-                      resource_directory() / "data" / "characters" / "eli.json")
+        agent_type = RecoveryAgent if isinstance(backend, RecoveryBackend) else Agent
+        agent = agent_type(backend, SessionStore(saves / "sessions"),
+                           resource_directory() / "data" / "characters" / "eli.json")
         dialogue_warmup = {"status": "skipped"}
         if config.get("dialogue_warmup", True) is not False:
             warm_result = {}
