@@ -4,6 +4,9 @@ extends Node3D
 signal action_finished(action: String, target: String, success: bool, description: String)
 
 const RoomArt = preload("res://scripts/room_art.gd")
+const EliVisual = preload("res://scripts/eli_visual.gd")
+var eli_visual: EliVisual
+var held_flashlight: Node3D
 var room_art: RoomArt
 var inventory: Array[String] = []
 var busy := false
@@ -145,26 +148,40 @@ func _construct_room() -> void:
     actor = Node3D.new()
     actor.name = "Eli"
     add_child(actor)
-    var body_mesh := MeshInstance3D.new()
-    var body_shape := CapsuleMesh.new()
-    body_shape.radius = 0.28
-    body_shape.height = 1.5
-    body_mesh.mesh = body_shape
-    body_mesh.position.y = 0.87
-    var body_mat := StandardMaterial3D.new()
-    body_mat.albedo_color = Color("8794a4")
-    body_mesh.material_override = body_mat
-    actor.add_child(body_mesh)
-    var head := MeshInstance3D.new()
-    var sphere := SphereMesh.new()
-    sphere.radius = 0.21
-    sphere.height = 0.42
-    head.mesh = sphere
-    head.position.y = 1.73
-    var head_mat := StandardMaterial3D.new()
-    head_mat.albedo_color = Color("bb998a")
-    head.material_override = head_mat
-    actor.add_child(head)
+    eli_visual = EliVisual.new()
+    eli_visual.name = "EliVisual"
+    actor.add_child(eli_visual)
+    if not eli_visual.load_character():
+        # Source checkouts without the prepared asset keep an explicit
+        # placeholder. CI requires the real rig; shipping cannot use this.
+        var body_mesh := MeshInstance3D.new()
+        var body_shape := CapsuleMesh.new()
+        body_shape.radius = 0.28
+        body_shape.height = 1.5
+        body_mesh.mesh = body_shape
+        body_mesh.position.y = 0.87
+        var body_mat := StandardMaterial3D.new()
+        body_mat.albedo_color = Color("8794a4")
+        body_mesh.material_override = body_mat
+        actor.add_child(body_mesh)
+        var head := MeshInstance3D.new()
+        var sphere := SphereMesh.new()
+        sphere.radius = 0.21
+        sphere.height = 0.42
+        head.mesh = sphere
+        head.position.y = 1.73
+        var head_mat := StandardMaterial3D.new()
+        head_mat.albedo_color = Color("bb998a")
+        head.material_override = head_mat
+        actor.add_child(head)
+
+    if eli_visual.hand_socket != null:
+        held_flashlight = Node3D.new()
+        held_flashlight.name = "HeldFlashlight"
+        eli_visual.hand_socket.add_child(held_flashlight)
+        room_art.detail_flashlight(held_flashlight)
+        held_flashlight.position = Vector3(0.0, 0.025, 0.0)
+        held_flashlight.visible = false
     handheld_light = OmniLight3D.new()
     handheld_light.position = Vector3(0.15, 1.3, -0.35)
     handheld_light.light_color = Color("e7e2bd")
@@ -300,6 +317,7 @@ func perform_action(action: String, target: String, argument: String = "") -> vo
         _experiment_gesture(action, target, argument)
         return
     if action == "survey":
+        eli_visual.look_around()
         # Eli visibly looks around without moving to a made-up object.
         var original_y := actor.rotation.y
         var glance := create_tween()
@@ -325,21 +343,41 @@ func perform_action(action: String, target: String, argument: String = "") -> vo
     var aisle := Vector3(-0.38, 0.0, -0.40)
     # Avoid passing straight through the desk on the way to/from wall props.
     if approaching_desk and actor.position.z < -0.90:
-        tween.tween_property(actor, "position", aisle, 0.85)
-        tween.tween_property(actor, "position", destination, 0.85)
+        _walk_leg(tween, actor.position, aisle)
+        _walk_leg(tween, aisle, destination)
     elif leaving_desk and destination.z < -0.90:
-        tween.tween_property(actor, "position", aisle, 0.85)
-        tween.tween_property(actor, "position", destination, 0.85)
+        _walk_leg(tween, actor.position, aisle)
+        _walk_leg(tween, aisle, destination)
     else:
-        tween.tween_property(actor, "position", destination, 1.2)
+        _walk_leg(tween, actor.position, destination)
     if action == "experiment":
         tween.finished.connect(_experiment_gesture.bind(action, target, argument))
     else:
-        tween.finished.connect(_finish_action.bind(action, target, argument))
+        tween.finished.connect(_arrived.bind(action, target, argument))
+
+func _walk_leg(tween: Tween, from: Vector3, destination: Vector3) -> void:
+    var seconds := maxf(0.20, from.distance_to(destination) / 1.35)
+    tween.tween_callback(eli_visual.walk_toward.bind(destination, seconds))
+    tween.tween_property(actor, "position", destination, seconds)
+
+func _arrived(action: String, target: String, argument: String) -> void:
+    eli_visual.idle()
+    var focus_points := {
+        "flashlight": Vector3(-1.7, 0, -1.4),
+        "maintenance_note": Vector3(-1.3, 0, -1.38),
+        "desk": Vector3(-1.7, 0, -1.4),
+        "breaker_box": Vector3(0, 0, -3.17),
+        "keypad": Vector3(3.0, 0, -3.17),
+        "exit_door": Vector3(2.0, 0, -3.17),
+        "wall": Vector3(-3.8, 0, -1.4)}
+    if focus_points.has(target):
+        eli_visual.face_point(focus_points[target])
+    _finish_action(action, target, argument)
 
 func _experiment_gesture(action: String, target: String, argument: String) -> void:
     # The simulation actually moves Eli and animates an attempt, but does not
     # pretend a new puzzle mechanism or inventory object was created.
+    eli_visual.look_around()
     var initial := actor.rotation.y
     var gesture := create_tween()
     gesture.tween_property(actor, "rotation:y", initial - 0.28, 0.18)
@@ -349,6 +387,7 @@ func _experiment_gesture(action: String, target: String, argument: String) -> vo
 
 func _finish_action(action: String, target: String, argument: String) -> void:
     busy = false
+    eli_visual.idle()
     var success := true
     var description := "Eli moved to " + target.replace("_", " ") + "."
     if action == "survey":
@@ -470,6 +509,8 @@ func _finish_action(action: String, target: String, argument: String) -> void:
             description = "Nothing happened when Eli tried that."
     if success and object_positions.has(target) and actor.position.distance_to(object_positions[target]) < 0.12:
         actor_at = target
+    if is_instance_valid(held_flashlight):
+        held_flashlight.visible = inventory.has("flashlight") and not escaped
     last_observation = description
     action_finished.emit(action, target, success, description)
 
@@ -510,10 +551,15 @@ func restore_state(data: Dictionary) -> void:
     escaped = bool(data.get("escaped", false))
     exit_door_mesh.visible = not escaped
     actor.visible = not escaped
+    eli_visual.stop_facing()
+    eli_visual.idle()
+    if is_instance_valid(held_flashlight):
+        held_flashlight.visible = inventory.has("flashlight") and not escaped
     var indicator_material := StandardMaterial3D.new()
     indicator_material.albedo_color = Color("4eaf81") if door_unlocked else Color("b93232")
     keypad_indicator.material_override = indicator_material
     actor.position = Vector3(float(data.get("actor_x", 0)), 0, float(data.get("actor_z", 0)))
+    actor.rotation.y = 0.0
     actor_at = str(data.get("actor_at", "room_center"))
     if not data.has("actor_at") or not object_positions.has(actor_at):
         actor_at = "room_center"

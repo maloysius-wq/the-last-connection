@@ -9,6 +9,8 @@ on:
       - 'ai_bridge/**'
       - 'godot/**'
       - 'data/**'
+      - 'tools/prepare_eli_asset.py'
+      - 'tools/eli_asset_tools/convert.mjs'
   push:
     branches: [main]
     tags: ['portable-v*']
@@ -18,6 +20,8 @@ on:
       - 'ai_bridge/**'
       - 'godot/**'
       - 'data/**'
+      - 'tools/prepare_eli_asset.py'
+      - 'tools/eli_asset_tools/convert.mjs'
 
 permissions:
   contents: write
@@ -53,6 +57,13 @@ jobs:
           version: 4.5.2
           use-dotnet: false
           include-templates: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned GLB conversion tools (build only)
+        run: npm install --prefix tools/eli_asset_tools --no-save --no-audit --no-fund --ignore-scripts @gltf-transform/core@4.2.1 @gltf-transform/extensions@4.2.1 @gltf-transform/functions@4.2.1 meshoptimizer@0.24.0
+      - name: Prepare pinned CC0 Eli asset
+        run: python tools/prepare_eli_asset.py
       - name: Godot editor import (wait for Windows GUI process)
         shell: pwsh
         run: |
@@ -64,6 +75,8 @@ jobs:
           if (Test-Path $stdout) { Get-Content $stdout }
           if (Test-Path $stderr) { Get-Content $stderr }
           if ($process.ExitCode -ne 0) { throw "Godot import exited $($process.ExitCode)" }
+          if ((Select-String -Path $stdout,$stderr -Pattern "SCRIPT ERROR:|Parse Error:|Error importing" -Quiet)) { throw "Godot asset import reported a script or asset error" }
+          if (!(Test-Path "godot/art/characters/eli.glb.import")) { throw "Missing imported Eli model" }
       - name: Export self-contained Windows game (wait and verify)
         shell: pwsh
         run: |
