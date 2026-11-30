@@ -19,6 +19,8 @@ from .semantic import (SCHEMA as SEMANTIC_SCHEMA, INSTRUCTIONS as SEMANTIC_INSTR
                        REVIEW_SCHEMA, PlanRejected, review_messages, validated_steps,
                        is_reflective_question, needs_action_review,
                        contains_explicit_action_request)
+from .turn_understanding import (UNDERSTANDING_SCHEMA, listener_messages,
+                                 normalize_reading, social_appraisal)
 from urllib import request, error
 
 MODEL = os.environ.get("TLC_MODEL", "qwen3:4b-instruct")
@@ -324,11 +326,30 @@ class LlamaCppBackend:
     The launcher starts the server; this class never downloads or copies weights.
     """
     def __init__(self, endpoint: str = "http://127.0.0.1:8877/v1/chat/completions", model: str = "tlc-eli",
-                 *, compact=False, streaming=True, cache_reuse=64, canonical_streaming=False) -> None:
+                 *, compact=False, streaming=True, cache_reuse=64, canonical_streaming=False,
+                 separate_understanding=False) -> None:
         self.endpoint, self.model = endpoint, model
         self.compact, self.streaming = compact, streaming
         self.cache_reuse = cache_reuse
         self.canonical_streaming = canonical_streaming
+        self.separate_understanding = separate_understanding
+
+    def understand_turn(self, messages):
+        """A small, neutral constrained request, independent of Eli's mood."""
+        payload = {"model": self.model, "messages": messages, "stream": False,
+                   "temperature": 0.1, "max_tokens": 400,
+                   "response_format": {"type": "json_schema", "schema": UNDERSTANDING_SCHEMA}}
+        req = request.Request(self.endpoint, json.dumps(payload).encode("utf-8"),
+                              {"Content-Type": "application/json"}, method="POST")
+        try:
+            with request.urlopen(req, timeout=90) as res:
+                choice = json.loads(res.read(1_000_000))["choices"][0]
+            if choice.get("finish_reason") != "stop":
+                raise ValueError("Incomplete neutral interpretation")
+            return json.loads(choice["message"]["content"])
+        except (OSError, ValueError, TypeError, KeyError, IndexError) as exc:
+            raise BackendUnavailable("Local listener could not interpret the current message",
+                                     category="understanding", detail=type(exc).__name__) from exc
 
     def prepare_goal_messages(self, messages):
         if not self.compact:
@@ -1219,6 +1240,11 @@ class Agent:
                 re.search(r"\b(?:i'm|i am)\s+(?:really\s+)?not\s+(?:trapped|locked in|stuck here)\b"
                           r"(?!\s+(?:forever|for good|for long|anymore|like you))", normalized)):
             return "Your exit is locked and you are confined inside. Do not deny that physical fact; you may question how or why you are here."
+        if (isinstance(exit_obj, dict) and exit_obj.get("visible") is True
+                and not world.get("escaped") and re.search(
+                    r"\b(?:no visible exit|no visible door|(?:can't|cannot|don't) see (?:an|any|a) (?:exit|door))\b",
+                    normalized)):
+            return "You can see the exit door in your room. Do not deny a confirmed visible object."
         local = {name for name, item in world.get("objects", {}).items()
                  if isinstance(item, dict) and item.get("visible") is True}
         for clause in re.split(r"(?<=[.!?])\s+", speech):
@@ -1256,6 +1282,67 @@ class Agent:
                         "Answer what they actually asked.")
         return ""
 
+    def _live_dialogue_messages(self, state, player_text, world, reading):
+        """Separate room facts, reported claims, and mood; no action schema."""
+        history = [clean for turn in state.get("history", [])[-12:]
+                   if (clean := self._clean_turn(turn)) is not None]
+        current = self._relationship(state)
+        physical = self._perceived_world(world)
+        visible = [item["description"] for item in physical["objects"].values()]
+        if world.get("escaped") is True:
+            exit_status = "You have left the maintenance room."
+        elif world.get("door_unlocked") is False:
+            exit_status = "You are inside the room; the exit door is locked."
+        elif world.get("door_unlocked") is True:
+            exit_status = "You are inside the room; the exit is unlocked but closed."
+        else:
+            exit_status = "Your exit status is not established."
+        context = (
+            "You are Eli, a person who recently woke alone in an unfamiliar maintenance "
+            "room, with no memory of arriving. An unknown person's voice reaches you through "
+            "a speaker. Speak directly to them as a real person, in your own words. "
+            "You are not an assistant. Your existing fear can coexist with curiosity, "
+            "skepticism, humor, kindness or anger. Understand a person's report before "
+            "deciding if you believe it. The person's descriptions of their location are "
+            "not descriptions of yours. Do not use the absence of their belongings here "
+            "as evidence against what they report. They can provide information, not "
+            "physically hand you things here. Do not demand physical presence or repeat "
+            "a question they already answered. Reply to the current message naturally, "
+            "usually in one to three sentences. You may express doubt without arguing "
+            "against something they never said. Do not invent a mission, prior knowledge "
+            "or events. This turn is conversation only: no physical action happens and "
+            "you must not promise to perform one. Never reveal hidden clues or internal systems. "
+            "\nYOUR PHYSICAL SITUATION: " + exit_status
+            + "\nVisible here: " + "; ".join(visible)
+            + "\nHeld items: " + (", ".join(physical["inventory"]) or "none")
+            + "\nVerified memory: " + json.dumps(self._confirmed_event_ledger(state.get("facts", [])),
+                                                     ensure_ascii=False, separators=(",", ":"))
+            + "\nLast observation: " + str(physical["last_observation"])
+            + "\nRoom conditions: " + json.dumps(physical["conditions"], separators=(",", ":"))
+            + "\nMood: " + self._relationship_stance(current)
+            + ". This is your existing mood, not evidence against the speaker."
+            + "\nTheir earlier stated purpose: " + current["claimed_purpose"]
+            + "\nRespect their stated boundaries: " + json.dumps(current["boundaries"], ensure_ascii=False)
+            + "\nA neutral reading of their latest words (not verified facts): "
+            + reading["meaning"]
+            + "\nUse the original words below as the source of truth; the reading is advisory."
+        )
+        return [{"role": "system", "content": context}, *history,
+                {"role": "user", "content": player_text}]
+
+    def _dialogue_emotion(self, state, reading):
+        """Voice presentation follows continuity, not a new unsupported appraisal."""
+        current = self._relationship(state)
+        if reading["social_signal"] == "hostile" or current["anger"] >= 75:
+            return "angry"
+        if current["stress"] >= 88:
+            return "overwhelmed"
+        if current["stress"] >= 65:
+            return "anxious"
+        if current["trust"] >= 25:
+            return "warm"
+        return "cautious"
+
     def _decide_goals(self, session_id: str, player_text: str,
                       world: dict[str, Any], *, on_speech=None) -> Decision:
         """Production path: a single semantic plan, engine-only verification.
@@ -1279,12 +1366,46 @@ class Agent:
                 "planner": "goals_v1",
             })
             begin = time.monotonic()
+            reading = None
+            understanding_calls = 0
             try:
-                messages = self._messages(state, player_text, goal=True, world=world)
-                if isinstance(self.backend, LlamaCppBackend) and (self.backend.compact or self.backend.canonical_streaming):
-                    raw = self.backend.plan_goals(messages, on_speech=on_speech)
+                if getattr(self.backend, "separate_understanding", False) is True:
+                    history = [clean for turn in state.get("history", [])[-8:]
+                               if (clean := self._clean_turn(turn)) is not None]
+                    try:
+                        reading = normalize_reading(
+                            self.backend.understand_turn(listener_messages(history, player_text)),
+                            player_text)
+                    except ValueError as exc:
+                        raise BackendUnavailable("Local listener returned invalid interpretation",
+                                                 category="understanding", detail=str(exc)) from exc
+                    understanding_calls = 1
+                    self.store.trace(session_id, "turn_understanding", {
+                        "reading": reading,
+                        "inference_ms": round((time.monotonic()-begin)*1000)})
+                if reading is not None and reading["intent"] == "conversation":
+                    messages = self._live_dialogue_messages(state, player_text, world, reading)
+                    speech = self.backend.converse(messages, timeout=90)
+                    raw = {"kind": "conversation", "goals": [], "speech": speech,
+                           "emotion": self._dialogue_emotion(state, reading),
+                           "appraisal": dict(social_appraisal(reading),
+                                             willingness="consider", action_motive="none")}
                 else:
-                    raw = self.backend.plan_goals(messages)
+                    messages = self._messages(state, player_text, goal=True, world=world)
+                    if reading is not None:
+                        messages[0]["content"] += (
+                            "\nNEUTRAL READING OF CURRENT SPEAKER MESSAGE (advisory only; "
+                            "not permission to act or verified world state): " + reading["meaning"])
+                    if isinstance(self.backend, LlamaCppBackend) and (self.backend.compact or self.backend.canonical_streaming):
+                        raw = self.backend.plan_goals(messages, on_speech=on_speech)
+                    else:
+                        raw = self.backend.plan_goals(messages)
+                    if reading is not None and isinstance(raw, dict):
+                        model_appraisal = raw.get("appraisal")
+                        if isinstance(model_appraisal, dict):
+                            # Only the planner determines willingness/motive. Social
+                            # change comes from the independent reading of the words.
+                            raw = dict(raw, appraisal=dict(model_appraisal, **social_appraisal(reading)))
             except BackendUnavailable as exc:
                 self.store.trace(session_id, "goal_model_error", {
                     "category": exc.category, "detail": exc.detail,
@@ -1297,6 +1418,9 @@ class Agent:
                 "proposal": raw, "inference_ms": elapsed_ms,
                 "prompt_chars": sum(len(message["content"]) for message in messages),
                 "prompt_messages": len(messages),
+                "route": ("natural_dialogue" if reading is not None and reading["intent"] == "conversation"
+                          else "validated_goal_planner"),
+                "understanding_calls": understanding_calls,
                 "wire_format": ("compact" if getattr(self.backend, "compact", False) else "canonical"),
                 "streaming": bool(getattr(self.backend, "streaming", False) and
                                   (getattr(self.backend, "compact", False) or
@@ -1316,11 +1440,15 @@ class Agent:
                                   if goals == [] and (kind in ("conversation", "clarify") or
                                       (kind == "action" and isinstance(appraisal, dict)
                                        and appraisal.get("willingness") != "accept")) else "")
+            if reading is not None and reading["intent"] == "conversation" and self._unperformed_action_commitment(candidate):
+                conversation_issue = conversation_issue or "This was conversation, not a request to perform an action."
             if conversation_issue:
                 converse = getattr(self.backend, "converse", None)
                 if callable(converse) and elapsed_ms < 200_000:
                     repair_calls = 1
-                    messages = self._messages(state, player_text, dialogue=True, world=world)
+                    messages = (self._live_dialogue_messages(state, player_text, world, reading)
+                                if reading is not None and reading["intent"] == "conversation"
+                                else self._messages(state, player_text, dialogue=True, world=world))
                     messages[0]["content"] += (
                         "\nCONVERSATION REPAIR: " + conversation_issue +
                         " Understand the speaker's actual words from their perspective; "
@@ -1491,7 +1619,7 @@ class Agent:
             self.store.trace(session_id, "goal_decision", {
                 "actions": list(actions), "speech": result.speech,
                 "status": result.status, "validation_issue": issue,
-                "inference_ms": elapsed_ms, "model_calls": 1 + repair_calls,
+                "inference_ms": elapsed_ms, "model_calls": 1 + understanding_calls + repair_calls,
                 "satisfied_goals_omitted": suppressed,
                 "agency_decision": agency,
                 "willingness": willingness,
