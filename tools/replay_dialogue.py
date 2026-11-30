@@ -52,9 +52,10 @@ def compare(fixture, trajectory=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--fixture", type=Path, default=FIXTURE)
     parser.add_argument("--trajectory", action="store_true")
     args = parser.parse_args()
-    fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    fixture = json.loads(args.fixture.read_text(encoding="utf-8"))
     report = compare(fixture, args.trajectory)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print("Wrote actual model outputs to", args.output)

@@ -1,0 +1,74 @@
+{
+  "source": "Adapted two-turn November 30 regression: identity omitted, same room snapshot; no physical actions",
+  "world": {
+    "room": "maintenance_chamber",
+    "actor_at": "room_center",
+    "door_unlocked": false,
+    "escaped": false,
+    "flashlight_on": false,
+    "heard_knocks": false,
+    "inventory": [],
+    "last_observation": "",
+    "lights_on": false,
+    "objects": {
+      "breaker_box": {
+        "can_take": false,
+        "description": "A breaker box on the back wall; its lever is down.",
+        "reachable": true,
+        "visible": true
+      },
+      "ceiling": {
+        "can_take": false,
+        "description": "A low ceiling with the overhead light fixture.",
+        "reachable": true,
+        "visible": true
+      },
+      "desk": {
+        "can_take": false,
+        "description": "A sturdy wooden desk with a scratched surface and sturdy legs.",
+        "reachable": true,
+        "visible": true
+      },
+      "exit_door": {
+        "can_take": false,
+        "description": "A heavy locked door on the back wall.",
+        "reachable": true,
+        "visible": true
+      },
+      "flashlight": {
+        "can_take": true,
+        "description": "A metal flashlight resting on the left-hand desk.",
+        "reachable": true,
+        "visible": true
+      },
+      "floor": {
+        "can_take": false,
+        "description": "A hard, dusty floor beneath Eli's feet.",
+        "reachable": true,
+        "visible": true
+      },
+      "keypad": {
+        "can_take": false,
+        "description": "A four-digit number pad beside the door; its indicator glows red.",
+        "reachable": true,
+        "visible": true
+      },
+      "wall": {
+        "can_take": false,
+        "description": "Plain, heavy walls surround the maintenance room.",
+        "reachable": true,
+        "visible": true
+      }
+    }
+  },
+  "turns": [
+    {
+      "user": "Hello Eli.",
+      "observed_reply": "Who are you? And why are you calling me from here?"
+    },
+    {
+      "user": "I've been instructed to help you escape - I'm stuck in another room myself where I can see you on a screen in a dark room",
+      "observed_reply": "You're saying you're stuck in another room and can see me on a screen? That's... really strange. How do you know I'm here? And how do you know the door is locked? I don't remember being in a room with a screen."
+    }
+  ]
+}
