@@ -42,7 +42,7 @@ jobs:
       - name: Package autonomous launcher and AI bridge on D-friendly local paths
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onedir --windowed --name TheLastConnection --paths . --add-data "data/characters/eli.json;data/characters" --add-data "data/characters/eli_54b8.json;data/characters" portable/launcher.py
+          pyinstaller --noconfirm --clean --onedir --windowed --name TheLastConnection --paths . --add-data "data/characters/eli.json;data/characters" --add-data "data/characters/eli_54b8.json;data/characters" --add-data "data/characters/eli_grounded.json;data/characters" portable/launcher.py
       - name: Package independent Windows updater helper
         shell: pwsh
         run: |

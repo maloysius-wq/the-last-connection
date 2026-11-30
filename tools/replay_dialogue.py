@@ -22,12 +22,12 @@ FIXTURE = ROOT / "tests/fixtures/recovery_dialogue_1796055767.json"
 
 def compare(fixture, trajectory=False):
     results = []
-    for profile in ("nov23_recovery", "separated_dialogue"):
+    for profile in ("nov23_exact", "nov23_recovery", "separated_dialogue"):
         with TemporaryDirectory() as folder:
             store = SessionStore(Path(folder))
             persona = ROOT / "data/characters/eli.json"
-            agent = (RecoveryAgent(RecoveryBackend(), store, persona)
-                     if profile == "nov23_recovery" else
+            agent = (RecoveryAgent(RecoveryBackend(exact_context=profile == "nov23_exact"), store, persona)
+                     if profile in ("nov23_exact", "nov23_recovery") else
                      Agent(LlamaCppBackend(separate_understanding=True), store, persona))
             history = []
             for index, turn in enumerate(fixture["turns"]):
