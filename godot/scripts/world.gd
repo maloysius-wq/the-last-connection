@@ -3,6 +3,8 @@ extends Node3D
 
 signal action_finished(action: String, target: String, success: bool, description: String)
 
+const RoomArt = preload("res://scripts/room_art.gd")
+var room_art: RoomArt
 var inventory: Array[String] = []
 var busy := false
 var breaker_on := false
@@ -63,24 +65,34 @@ func _box(parent: Node3D, pos: Vector3, size: Vector3, color: Color) -> MeshInst
     return mesh_instance
 
 func _construct_room() -> void:
+    room_art = RoomArt.new()
+    room_art.name = "RoomArt"
+    add_child(room_art)
     var env_node := WorldEnvironment.new()
     var env := Environment.new()
     env.background_mode = Environment.BG_COLOR
     env.background_color = Color("0a0d13")
     env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-    env.ambient_light_color = Color("777f90")
+    env.ambient_light_color = Color("85958e")
     env.ambient_light_energy = 0.24
     env_node.environment = env
     add_child(env_node)
 
-    _box(self, Vector3(0, -0.12, -0.6), Vector3(8, 0.2, 5.8), Color("343943"))
-    # Leave a genuine opening for the exit, currently covered by the door.
-    _box(self, Vector3(-1.35, 1.9, -3.48), Vector3(5.3, 3.8, 0.25), Color("242932"))
-    _box(self, Vector3(3.35, 1.9, -3.48), Vector3(1.3, 3.8, 0.25), Color("242932"))
-    _box(self, Vector3(2.0, 3.15, -3.48), Vector3(1.4, 1.3, 0.25), Color("242932"))
-    _box(self, Vector3(-4, 1.9, -0.6), Vector3(0.25, 3.8, 5.8), Color("292e36"))
-    _box(self, Vector3(4, 1.9, -0.6), Vector3(0.25, 3.8, 5.8), Color("292e36"))
-    _box(self, Vector3(-1.7, 0.8, -1.4), Vector3(1.7, 0.14, 0.9), Color("66574b"))
+    var floor := _box(self, Vector3(0, -0.12, -0.6), Vector3(8, 0.2, 5.8), Color.WHITE)
+    floor.name = "TexturedFloor"
+    room_art.surface(floor, RoomArt.FLOOR, Color("b1b3a9"), 0.85)
+    # Preserve the actual opening and the original movement clearances.
+    var walls: Array[MeshInstance3D] = [
+        _box(self, Vector3(-1.35, 1.9, -3.48), Vector3(5.3, 3.8, 0.25), Color.WHITE),
+        _box(self, Vector3(3.35, 1.9, -3.48), Vector3(1.3, 3.8, 0.25), Color.WHITE),
+        _box(self, Vector3(2.0, 3.15, -3.48), Vector3(1.4, 1.3, 0.25), Color.WHITE),
+        _box(self, Vector3(-4, 1.9, -0.6), Vector3(0.25, 3.8, 5.8), Color.WHITE),
+        _box(self, Vector3(4, 1.9, -0.6), Vector3(0.25, 3.8, 5.8), Color.WHITE)]
+    for wall in walls:
+        room_art.surface(wall, RoomArt.WALL, Color("a1aaa0"), 0.82)
+    var desktop := _box(self, Vector3(-1.7, 0.8, -1.4), Vector3(1.7, 0.14, 0.9), Color.WHITE)
+    desktop.name = "WorkbenchTop"
+    room_art.surface(desktop, RoomArt.WOOD, Color("b9ad95"), 1.25)
     for side in [-2.3, -1.1]:
         _box(self, Vector3(side, 0.36, -1.4), Vector3(0.12, 0.72, 0.7), Color("474441"))
 
@@ -88,16 +100,21 @@ func _construct_room() -> void:
     flashlight_mesh.name = "Flashlight"
     flashlight_mesh.position = Vector3(-1.7, 0.93, -1.4)
     add_child(flashlight_mesh)
-    _box(flashlight_mesh, Vector3.ZERO, Vector3(0.44, 0.1, 0.16), Color("d1c99e"))
+    room_art.detail_flashlight(flashlight_mesh)
 
     note_mesh = Node3D.new()
     note_mesh.name = "MaintenanceNote"
     note_mesh.position = Vector3(-1.3, 0.9, -1.38)
     add_child(note_mesh)
     _box(note_mesh, Vector3.ZERO, Vector3(0.28, 0.025, 0.38), Color("d7d0ae"))
+    room_art.detail_note(note_mesh)
     note_mesh.visible = false
 
-    _box(self, Vector3(0.0, 1.45, -3.31), Vector3(0.85, 1.0, 0.22), Color("444f57"))
+    var panel := _box(self, Vector3(0.0, 1.45, -3.31), Vector3(0.85, 1.0, 0.22), Color.WHITE)
+    panel.name = "BreakerCabinet"
+    room_art.surface(panel, RoomArt.STEEL, Color("89968b"), 1.35, 0.2)
+    room_art.box(self, "PanelInset", Vector3(0, 1.46, -3.184), Vector3(0.69, 0.83, 0.03), Color("46514a"), 0.2)
+    room_art.label(self, "PanelLabel", "MAIN SUPPLY", Vector3(-0.08, 1.80, -3.165), 0.0016, Color("c3c5ab"))
     # The breaker switch and its indicator visibly reflect power state.
     # The static old bar was easy to mistake for a switch Eli never moved.
     _box(self, Vector3(0.0, 1.54, -3.17), Vector3(0.4, 0.12, 0.06), Color("545d65"))
@@ -106,13 +123,20 @@ func _construct_room() -> void:
     breaker_indicator = _box(self, Vector3(0.30, 1.72, -3.14),
         Vector3(0.12, 0.12, 0.06), Color("b93232"))
     exit_door_mesh = _box(self, Vector3(2.0, 1.25, -3.29), Vector3(1.4, 2.5, 0.15), Color("3f454d"))
-    _box(self, Vector3(2.54, 1.15, -3.13), Vector3(0.08, 0.21, 0.07), Color("b4b6ac"))
+    exit_door_mesh.name = "ExitDoor"
+    room_art.surface(exit_door_mesh, RoomArt.STEEL, Color("777e76"), 0.95, 0.25)
+    room_art.detail_door(exit_door_mesh)
     _box(self, Vector3(3.0, 1.25, -3.3), Vector3(0.3, 0.5, 0.21), Color("535f69"))
     keypad_indicator = _box(self, Vector3(3.0, 1.42, -3.17), Vector3(0.12, 0.07, 0.02), Color("b93232"))
 
+    room_art.detail_keypad()
+    room_art.build_perimeter()
+
     overhead_light = OmniLight3D.new()
     overhead_light.position = Vector3(0, 3.2, -0.8)
-    overhead_light.light_color = Color("c3d7eb")
+    overhead_light.light_color = Color("d5e3d5")
+    overhead_light.shadow_bias = 0.06
+    overhead_light.shadow_normal_bias = 0.6
     overhead_light.light_energy = 0.25
     overhead_light.omni_range = 8
     add_child(overhead_light)
@@ -150,16 +174,18 @@ func _construct_room() -> void:
     actor.add_child(handheld_light)
 
     var camera := Camera3D.new()
-    camera.position = Vector3(0, 2.8, 5.6)
+    camera.position = Vector3(0.18, 3.04, 5.6)
     camera.fov = 57.0
     add_child(camera)
-    camera.look_at(Vector3(0, 1.1, -1.2), Vector3.UP)
+    camera.look_at(Vector3(0, 1.23, -1.2), Vector3.UP)
     camera.current = true
 
 func _apply_power_visuals() -> void:
     # The saved/engine-authoritative breaker flag determines every visible
     # consequence. A second USE request must never undo power implicitly.
     overhead_light.light_energy = 1.5 if breaker_on else 0.25
+    overhead_light.shadow_enabled = breaker_on
+    room_art.set_power(breaker_on)
     note_mesh.visible = breaker_on
     breaker_lever.position.y = 1.67 if breaker_on else 1.38
     breaker_lever.rotation.z = -0.55 if breaker_on else 0.55
