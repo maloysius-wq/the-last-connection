@@ -2,6 +2,11 @@ extends Node3D
 ## Presentation only. The World node owns translation, inventory and all outcomes.
 ## Imported model faces +Z. The visual controller never moves the actor root.
 const ASSET_PATH := "res://art/characters/eli.glb"
+## World units are meters. Increase the measured 2.0m imported rest bounds by 10% to match the oversized room proportions.
+const TARGET_HEIGHT := 2.20
+var model_scale_factor := 1.0
+var normalized_height := 0.0
+var normalized_floor := 0.0
 var animation_player: AnimationPlayer
 var skeleton: Skeleton3D
 var model: Node3D
@@ -37,6 +42,12 @@ func load_character() -> bool:
             animation_player = null
             skeleton = null
             return false
+    if not _normalize_body_size():
+        push_warning("Eli imported mesh has invalid standing bounds.")
+        model.queue_free()
+        animation_player = null
+        skeleton = null
+        return false
     # Use the imported hand bone, not a hard-coded position relative to the room.
     for bone in range(skeleton.get_bone_count()):
         var name_key := str(skeleton.get_bone_name(bone)).to_lower().replace("_", "").replace(".", "").replace(":", "").replace("-", "").replace(" ", "")
@@ -49,6 +60,39 @@ func load_character() -> bool:
     ready_model = true
     idle()
     return true
+
+func _body_vertical_bounds() -> Vector2:
+    # Measure the imported body meshes in this controller's coordinate space,
+    # including the GLB's own nested transforms. Attachments are added afterward.
+    var bottom := INF
+    var top := -INF
+    for child in model.find_children("*", "MeshInstance3D", true, false):
+        var mesh_node := child as MeshInstance3D
+        if mesh_node.mesh == null:
+            continue
+        var bounds := mesh_node.get_aabb()
+        for corner in range(8):
+            var p := to_local(mesh_node.to_global(bounds.get_endpoint(corner)))
+            bottom = minf(bottom, p.y)
+            top = maxf(top, p.y)
+    return Vector2(bottom, top)
+
+func _normalize_body_size() -> bool:
+    var bounds := _body_vertical_bounds()
+    var original_height := bounds.y - bounds.x
+    if not is_finite(original_height) or original_height <= 0.05:
+        return false
+    model_scale_factor = TARGET_HEIGHT / original_height
+    # Only the visual rig changes scale. The actor root and its movement
+    # coordinates remain in world meters.
+    model.scale *= model_scale_factor
+    var scaled_bounds := _body_vertical_bounds()
+    model.position.y -= scaled_bounds.x
+    var final_bounds := _body_vertical_bounds()
+    normalized_height = final_bounds.y - final_bounds.x
+    normalized_floor = final_bounds.x
+    print("Eli standing height: %.3fm (source %.3fm, multiplier %.3f)" % [normalized_height, original_height, model_scale_factor])
+    return absf(normalized_height - TARGET_HEIGHT) < 0.02 and absf(normalized_floor) < 0.02
 
 func _clip_name(wanted: String) -> String:
     if animation_player == null:
@@ -92,7 +136,7 @@ func walk_toward(destination: Vector3, seconds: float) -> void:
     face_point(destination)
     # Adjust the clip cadence to the authored world travel rate. Actor
     # translation is still entirely controlled by the engine tween.
-    _play_clip("walk", clampf(distance / maxf(seconds, 0.1) / 1.35, 0.65, 1.65))
+    _play_clip("walk", clampf(distance / maxf(seconds, 0.1) / (1.35 * model_scale_factor), 0.55, 1.85))
 
 func idle() -> void:
     _play_clip("idle")
