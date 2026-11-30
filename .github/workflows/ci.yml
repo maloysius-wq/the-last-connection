@@ -33,10 +33,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned GLB conversion tools (build only)
+        run: npm install --prefix tools/eli_asset_tools --no-save --no-audit --no-fund --ignore-scripts @gltf-transform/core@4.2.1 @gltf-transform/extensions@4.2.1 @gltf-transform/functions@4.2.1 meshoptimizer@0.24.0
       - name: Prepare pinned CC0 Eli asset
         run: python tools/prepare_eli_asset.py
       - name: Import game assets and scripts
-        run: godot --headless --path godot --import --quit
+        run: |
+          set -o pipefail
+          godot --headless --path godot --import --quit 2>&1 | tee godot-import.log
+          if grep -E "SCRIPT ERROR:|Parse Error:|Error importing|Can't import file" godot-import.log; then exit 1; fi
       - name: Run real engine smoke tests
         timeout-minutes: 4
         run: |

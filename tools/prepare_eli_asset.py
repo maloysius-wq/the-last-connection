@@ -3,6 +3,8 @@ from pathlib import Path
 import hashlib
 import json
 import struct
+import subprocess
+import tempfile
 from urllib import request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,8 +15,8 @@ SHA256 = "60f7fec2c35fc46b848d99da4c67f43213eea6d8464aa05ac683ffacf2a576d7"
 CLIPS = {"idle", "walk", "look_around", "wave"}
 
 
-def validate(data):
-    if len(data) != SIZE or hashlib.sha256(data).hexdigest() != SHA256:
+def validate(data, *, original=True):
+    if original and (len(data) != SIZE or hashlib.sha256(data).hexdigest() != SHA256):
         raise ValueError("Eli asset size or SHA-256 differs from the pinned CC0 release")
     magic, version, length = struct.unpack_from("<4sII", data)
     if magic != b"glTF" or version != 2 or length != len(data):
@@ -30,14 +32,16 @@ def validate(data):
     actual_clips = {clip.get("name", "").lower() for clip in model.get("animations", [])}
     if not CLIPS.issubset(actual_clips):
         raise ValueError("Character asset is missing expected clips: " + str(actual_clips))
-    print("Verified bundled CC0 character:", len(data), "bytes;", len(model["skins"]), "skins;", sorted(actual_clips))
+    if not original and {"EXT_meshopt_compression", "KHR_mesh_quantization"}.intersection(model.get("extensionsUsed", [])):
+        raise ValueError("Converted model still uses unsupported compression")
+    if not original:
+        for skin in model["skins"]:
+            print("Rig joints:", [model["nodes"][idx].get("name", "") for idx in skin["joints"]])
+    print("Verified " + ("source" if original else "Godot-compatible") + " CC0 character:", len(data), "bytes;", len(model["skins"]), "skins;", sorted(actual_clips))
     return model
 
 
 def main():
-    if TARGET.exists():
-        validate(TARGET.read_bytes())
-        return
     req = request.Request(SOURCE, headers={"User-Agent": "TheLastConnection-asset-build/1"})
     with request.urlopen(req, timeout=60) as response:
         if not response.geturl().startswith("https://"):
@@ -45,9 +49,17 @@ def main():
         data = response.read(SIZE + 1)
     validate(data)
     TARGET.parent.mkdir(parents=True, exist_ok=True)
-    temporary = TARGET.with_suffix(".tmp")
-    temporary.write_bytes(data)
-    temporary.replace(TARGET)
+    with tempfile.TemporaryDirectory() as temp:
+        original = Path(temp) / "source.glb"
+        converted = Path(temp) / "converted.glb"
+        original.write_bytes(data)
+        subprocess.run(["node", str(ROOT / "tools/eli_asset_tools/convert.mjs"),
+                        str(original), str(converted)], check=True, timeout=120)
+        result = converted.read_bytes()
+        validate(result, original=False)
+        temporary = TARGET.with_suffix(".tmp")
+        temporary.write_bytes(result)
+        temporary.replace(TARGET)
 
 
 if __name__ == "__main__":

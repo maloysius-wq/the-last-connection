@@ -10,6 +10,7 @@ on:
       - 'godot/**'
       - 'data/**'
       - 'tools/prepare_eli_asset.py'
+      - 'tools/eli_asset_tools/convert.mjs'
   push:
     branches: [main]
     tags: ['portable-v*']
@@ -20,6 +21,7 @@ on:
       - 'godot/**'
       - 'data/**'
       - 'tools/prepare_eli_asset.py'
+      - 'tools/eli_asset_tools/convert.mjs'
 
 permissions:
   contents: write
@@ -55,6 +57,11 @@ jobs:
           version: 4.5.2
           use-dotnet: false
           include-templates: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned GLB conversion tools (build only)
+        run: npm install --prefix tools/eli_asset_tools --no-save --no-audit --no-fund --ignore-scripts @gltf-transform/core@4.2.1 @gltf-transform/extensions@4.2.1 @gltf-transform/functions@4.2.1 meshoptimizer@0.24.0
       - name: Prepare pinned CC0 Eli asset
         run: python tools/prepare_eli_asset.py
       - name: Godot editor import (wait for Windows GUI process)

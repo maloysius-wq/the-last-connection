@@ -10,3 +10,6 @@ godot/.godot/
 
 # Pinned, checksum-verified CC0 GLB acquired by tools/prepare_eli_asset.py before export.
 godot/art/characters/eli.glb
+
+tools/eli_asset_tools/node_modules/
+tools/eli_asset_tools/package-lock.json
