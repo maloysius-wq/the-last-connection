@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from ai_bridge.agent import LlamaCppBackend, _completed_json_fields, BackendUnavailable
 from ai_bridge.goals import expand_compact_goal, COMPACT_GOAL_SCHEMA, GOAL_SCHEMA
 from ai_bridge.voice_prefetch import VoicePrefetch, first_voice_chunk
+from portable.launcher import build_dialogue_backend
 
 RAW = {"e": "cautious", "s": "Who are you?", "k": "conversation", "g": [],
        "a": {"t": 0, "s": 0, "a": 0, "w": "consider", "m": "none", "p": "unchanged", "b": ""}}
@@ -25,6 +26,32 @@ def sse(raw=RAW, done=True):
 
 
 class PerformanceTests(unittest.TestCase):
+    def test_quality_baseline_ignores_old_performance_switches(self):
+        backend = build_dialogue_backend({"compact_dialogue": True, "stream_dialogue": True,
+                                          "reuse_prompt_chunks": True})
+        canonical = expand_compact_goal(RAW)
+        reply = json.dumps({"choices": [{"message": {"content": json.dumps(canonical)},
+                                          "finish_reason": "stop"}]}).encode()
+        offers = []
+        with patch("ai_bridge.agent.request.urlopen", return_value=io.BytesIO(reply)) as fetch:
+            result = backend.plan_goals(MESSAGES, on_speech=lambda s,e: offers.append((s,e)))
+        self.assertEqual(result, canonical)
+        body = json.loads(fetch.call_args.args[0].data)
+        self.assertEqual(body["messages"], MESSAGES)
+        self.assertFalse(body["stream"])
+        self.assertEqual(body["temperature"], 0.1)
+        self.assertEqual(body["max_tokens"], 620)
+        self.assertEqual(body["response_format"]["schema"], GOAL_SCHEMA)
+        self.assertNotIn("n_cache_reuse", body)
+        self.assertNotIn("cache_prompt", body)
+        self.assertFalse(offers, "No concurrent TTS during baseline inference")
+
+    def test_experimental_transport_requires_explicit_profile(self):
+        backend = build_dialogue_backend({"dialogue_profile": "experimental", "compact_dialogue": True})
+        self.assertTrue(backend.compact)
+        self.assertTrue(backend.canonical_streaming)
+        self.assertEqual(backend.cache_reuse, 64)
+
     def test_compact_expansion_preserves_all_canonical_fields(self):
         raw = dict(RAW, g=[{"a": "enter_code", "t": "keypad", "v": "1234"}])
         parsed = expand_compact_goal(raw)

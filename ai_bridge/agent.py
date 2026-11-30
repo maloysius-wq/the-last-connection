@@ -662,17 +662,17 @@ class Agent:
         """
         return {
             "room": world.get("room", ""),
-            "objects": {key: {"description": value.get("description", ""),
-                             "held": key in world.get("inventory", []),
-                             "can_take": value.get("can_take") is True}
-                        for key, value in sorted(world["objects"].items())
-                        if isinstance(value, dict) and value.get("visible") is True},
             "actor_at": world.get("actor_at", "room_center"),
             "last_observation": str(world.get("last_observation", ""))[:400],
             "inventory": world.get("inventory", []),
             "conditions": {key: world[key] for key in
                            ("lights_on", "flashlight_on", "door_unlocked", "escaped", "heard_knocks")
                            if key in world},
+            "objects": {key: {"description": value.get("description", ""),
+                             "held": key in world.get("inventory", []),
+                             "can_take": value.get("can_take") is True}
+                        for key, value in world["objects"].items()
+                        if isinstance(value, dict) and value.get("visible") is True},
         }
 
     @staticmethod
@@ -1057,7 +1057,6 @@ class Agent:
                 "speaker_can_see_you": "unknown",
                 "only_you_can_touch_room_objects": True,
                 "speaker_location_known": False,
-                "your_current_room": self._perceived_world(world),
                 "your_exit_status": ("outside the room" if world.get("escaped") is True else
                     "inside; exit unlocked but closed" if world.get("door_unlocked") is True else
                     "confined inside; exit locked" if world.get("door_unlocked") is False and
@@ -1074,6 +1073,7 @@ class Agent:
                     "you_actually_heard_knocks": world.get("heard_knocks") is True,
                     "source": "Godot room event, not inference from conversation",
                 },
+                "your_current_room": self._perceived_world(world),
                 "verified_action_memory": self._confirmed_event_ledger(
                     state.get("facts", [])),
             }
@@ -1121,8 +1121,9 @@ class Agent:
                                "continuity, never say scores aloud, and they "
                                "are not an order to obey or refuse. Respect the "
                                "stranger's stated purpose and past boundaries. "
-                               "The speaker's identity and motives remain UNKNOWN "
-                               "unless the conversation establishes them. "
+                               "Unverified speaker information is not absent from "
+                               "the conversation: retain their reported claims as "
+                               "claims, not confirmed physical evidence. "
                                "This JSON describes YOUR surroundings, not the "
                                "speaker's belongings:\n" +
                                json.dumps(perspective, ensure_ascii=False,
