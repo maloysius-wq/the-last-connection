@@ -32,7 +32,7 @@ class NeutralSceneContractTests(unittest.TestCase):
 
     def test_non_action_contract_requires_empty_goals(self):
         from tools.neutral_scene_candidate import SCENE_CONTRACT
-        self.assertIn("goals MUST be the empty array []", SCENE_CONTRACT)
+        self.assertIn("goals MUST be []", SCENE_CONTRACT)
         self.assertIn("kind MUST be action", SCENE_CONTRACT)
 
     def test_action_backend_uses_second_pass_only_for_action(self):
