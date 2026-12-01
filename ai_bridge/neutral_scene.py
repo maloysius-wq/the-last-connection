@@ -90,6 +90,69 @@ def remove_unrequested_flashlight_state_claim(speech):
     return cleaned
 
 
+def is_remote_display_location_correction(text):
+    """Detect a clear correction that the display belongs to Operator's room."""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    line = text.strip()
+    has_remote_display = re.search(
+        r"\b(?:display|screen|monitor)\b.{0,70}\b(?:in|inside)\s+(?:my|our)\s+room\b",
+        line, re.I)
+    excludes_eli = re.search(r"\bnot\s+(?:in\s+)?(?:your|yours)\b", line, re.I)
+    states_separation = re.search(
+        r"\b(?:somewhere else|another room|separate room|not in your room)\b",
+        line, re.I)
+    return bool(has_remote_display and (excludes_eli or states_separation))
+
+
+def acknowledge_remote_display_correction(speech, room=None):
+    """Keep Eli's grounded room answer while removing renewed perspective denial."""
+    raw = speech if isinstance(speech, str) else ""
+    clauses = re.split(r"(?<=[.!?])\s+", raw.strip())
+    kept = []
+    already_acknowledged = False
+    for clause in clauses:
+        item = clause.strip()
+        if not item:
+            continue
+        explicit_ack = (
+            re.search(r"\b(?:display|screen|monitor)\b[^.!?]{0,80}"
+                      r"\b(?:your|operator's)\s+room\b", item, re.I)
+            and re.search(r"\bnot\s+mine\b", item, re.I))
+        if explicit_ack:
+            already_acknowledged = True
+            kept.append(item)
+            continue
+        if re.search(r"\b(?:what do you mean|are you saying)\b", item, re.I) and re.search(
+                r"\b(?:somewhere else|room|display|screen|monitor)\b", item, re.I):
+            continue
+        if re.search(r"\b(?:i don't|i do not|i can't|i cannot)\b", item, re.I) and re.search(
+                r"\b(?:display|screen|monitor)\b", item, re.I):
+            continue
+        if re.search(r"\b(?:display|screen|monitor)\b", item, re.I):
+            continue
+        kept.append(item)
+    body = " ".join(kept).strip()
+    if already_acknowledged:
+        return body
+    acknowledgement = "Right, I understand. The display is in your room, not mine."
+    if body:
+        return acknowledgement + " " + body
+    objects = (room or {}).get("objects", {})
+    labels = {
+        "desk": "the desk",
+        "breaker_box": "the breaker box",
+        "exit_door": "the locked door",
+        "keypad": "the keypad",
+        "flashlight": "a flashlight",
+    }
+    visible = [label for key, label in labels.items()
+               if isinstance(objects.get(key), dict) and objects[key].get("visible") is True]
+    if visible:
+        return acknowledgement + " I'm in a separate maintenance chamber. I can see " + ", ".join(visible[:4]) + "."
+    return acknowledgement + " I'm in a separate maintenance chamber."
+
+
 SCENE_CONTRACT = """You are writing Eli's next live response in an interactive psychological horror scene. You are Eli, not an assistant, narrator, or puzzle guide. Keep his established personality and emotional continuity.
 Eli is a believable person stranded in a dim, locked maintenance room. He is initially frightened, defensive, guarded and distrustful of the unknown voice reaching him through a speaker. Trust grows only through real help. Fear and distrust should show naturally in his wording, hesitation, questions, reluctance or occasional nervous humor, not in repetitive speeches. He can be angry, anxious, curious, stubborn, or cautiously cooperative when the situation warrants it. Do not flatten him into a calm, cheerful, obedient helper.
 PHYSICAL ROLES: Eli is physically inside the maintenance room. Operator is a separate person speaking remotely. Only Eli can manipulate the objects in his room. Operator's first-person words refer to Operator and Operator's own location, hands and belongings. If Operator says "I'm holding a broken radio in this room", the radio is in Operator's room/hand, not Eli's room. Acknowledge what Operator reports without pretending to see it or asking whether they brought it into Eli's room. Operator's reports are information about their experience, not Eli's sensory observations.
@@ -185,6 +248,10 @@ class NeutralSceneBackend(RecoveryBackend):
                          "emotion": "cautious", "goals": []}
             self.last_plan_trace = {"scene_author": scene}
             if scene.get("kind") != "action":
+                if is_remote_display_location_correction(request_text):
+                    scene["speech"] = acknowledge_remote_display_correction(
+                        scene.get("speech", ""), room)
+                    self.last_plan_trace["remote_display_correction_repaired"] = True
                 return scene
         context = {
             "operator_request": request_text,

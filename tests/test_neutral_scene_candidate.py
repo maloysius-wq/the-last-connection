@@ -359,3 +359,43 @@ class NeutralSceneContractTests(unittest.TestCase):
         default = build_dialogue_backend({})
         self.assertNotIsInstance(default, PackagedBackend)
 
+
+
+    def test_remote_display_location_correction_is_detected_and_repaired(self):
+        from tools.neutral_scene_candidate import (
+            is_remote_display_location_correction,
+            acknowledge_remote_display_correction,
+        )
+        request = "No, the display is in my room, not yours. You are somewhere else. What can you see around you?"
+        self.assertTrue(is_remote_display_location_correction(request))
+        raw = ("I don't see a display. I'm in a maintenance chamber, dimly lit. "
+               "The room is small, with a desk, a breaker box, and a locked door. "
+               "What do you mean by 'you're somewhere else'? I don't see any screen or display at all. "
+               "Are you saying I'm not in this room?")
+        repaired = acknowledge_remote_display_correction(raw, {
+            "objects": {
+                "desk":{"visible":True},
+                "breaker_box":{"visible":True},
+                "exit_door":{"visible":True},
+            }})
+        self.assertIn("The display is in your room, not mine.", repaired)
+        self.assertIn("maintenance chamber", repaired)
+        self.assertIn("the desk", repaired)
+        self.assertNotIn("I don't see a display", repaired)
+        self.assertNotIn("What do you mean", repaired)
+        self.assertNotIn("Are you saying", repaired)
+
+    def test_remote_display_repair_runs_only_for_clear_location_correction(self):
+        backend = NeutralSceneBackend()
+        backend.original.plan_goals = lambda messages: {
+            "kind":"conversation","speech":"I don't see a display. What do you mean?",
+            "emotion":"afraid","goals":[]}
+        context = {"Eli_room":{"objects":{"desk":{"visible":True}}},
+                   "latest_line":{"speaker":"Operator","line":"No, the display is in my room, not yours. You are somewhere else."},
+                   "Eli_confirmed_events":[],"confirmed_code":{"confirmed_code":None}}
+        result = backend.plan_goals([{"role":"system","content":"scene"},
+                                     {"role":"user","content":json.dumps(context)}])
+        self.assertIn("display is in your room, not mine", result["speech"])
+        self.assertTrue(backend.last_plan_trace["remote_display_correction_repaired"])
+        self.assertEqual(backend.last_model_calls, 1)
+

@@ -11,6 +11,8 @@ from ai_bridge.neutral_scene import (
     is_explicit_physical_request,
     requested_flashlight_state,
     remove_unrequested_flashlight_state_claim,
+    is_remote_display_location_correction,
+    acknowledge_remote_display_correction,
 )
 
 __all__ = [
@@ -22,4 +24,6 @@ __all__ = [
     "is_explicit_physical_request",
     "requested_flashlight_state",
     "remove_unrequested_flashlight_state_claim",
+    "is_remote_display_location_correction",
+    "acknowledge_remote_display_correction",
 ]
