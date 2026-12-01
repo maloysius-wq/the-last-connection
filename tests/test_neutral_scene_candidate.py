@@ -586,3 +586,57 @@ class NeutralSceneContractTests(unittest.TestCase):
                                      {"role":"user","content":json.dumps(ctx)}])
         self.assertEqual(result["speech"], fresh)
         self.assertEqual(backend.last_model_calls, 2)
+
+
+    def test_transcript_provenance_does_not_confuse_operator_with_eli(self):
+        from ai_bridge.neutral_scene import dialogue_provenance
+        history = [{"speaker":"Operator","line":"The radio is broken.","turn":1},
+                   {"speaker":"Eli","line":"Maybe the system is unstable.","turn":2}]
+        self.assertEqual(dialogue_provenance(history, "You said the system was unstable.")["turn"], 2)
+        self.assertEqual(dialogue_provenance(history, "You said the radio is broken."), {})
+        self.assertEqual(dialogue_provenance(history, "What is your name?"), {})
+
+    def test_verified_repetition_denial_is_repaired(self):
+        from ai_bridge.neutral_scene import dialogue_provenance
+        previous = "I don't know whether the video feed is a loop or not."
+        history = [{"speaker":"Eli","line":previous},
+                   {"speaker":"Operator","line":"I told you it was live."},
+                   {"speaker":"Eli","line":previous}]
+        self.assertEqual(dialogue_provenance(history, "You repeated yourself.")["occurrences"], 2)
+        self.assertEqual(dialogue_provenance(history, "I repeated myself."), {})
+        backend = NeutralSceneBackend()
+        calls = []
+        def fake(messages):
+            calls.append(messages)
+            evidence = json.loads(messages[-1]["content"])["verified_dialogue_reference"]
+            self.assertEqual(evidence["speaker"], "Eli")
+            return {"kind":"conversation","speech":"I didn't repeat myself.",
+                    "emotion":"cautious","goals":[]}
+        backend.original.plan_goals = fake
+        context = {"latest_line":{"speaker":"Operator","line":"You repeated yourself."},
+                   "recent_dialogue":history}
+        result = backend.plan_goals([{"role":"system","content":"scene"},
+                                     {"role":"user","content":json.dumps(context)}])
+        self.assertEqual(result["goals"], [])
+        self.assertIn("I repeated myself", result["speech"])
+        self.assertEqual(len(calls), 2)
+
+    def test_prior_statement_denial_is_repaired_without_actions(self):
+        backend = NeutralSceneBackend()
+        replies = iter([
+            {"kind":"conversation","speech":"I didn't bring up the system.",
+             "emotion":"cautious","goals":[]},
+            {"kind":"conversation","speech":"I was wondering if something was controlling this. I don't know for sure.",
+             "emotion":"cautious","goals":[]}])
+        def fake(messages):
+            ctx = json.loads(messages[-1]["content"])
+            self.assertEqual(ctx["verified_dialogue_reference"]["statement"], "Maybe the system is unstable.")
+            return next(replies)
+        backend.original.plan_goals = fake
+        ctx = {"latest_line":{"speaker":"Operator","line":"What system? You were the one who brought that up."},
+               "recent_dialogue":[{"speaker":"Eli","line":"Maybe the system is unstable.","turn":2}]}
+        result = backend.plan_goals([{"role":"system","content":"scene"},
+                                     {"role":"user","content":json.dumps(ctx)}])
+        self.assertIn("I was wondering", result["speech"])
+        self.assertEqual(result["goals"], [])
+        self.assertEqual(backend.last_model_calls, 2)
