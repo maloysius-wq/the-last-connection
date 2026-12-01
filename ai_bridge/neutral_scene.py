@@ -200,7 +200,7 @@ These are the output requirements, not words to repeat aloud."""
 
 ACTION_ONLY_CONTRACT = """You are Eli, physically inside the maintenance room. The remote speaker is Operator. This second pass has ONE narrow job: independently convert the exact latest Operator request into a complete, ordered physical-goal plan. Do not write a long scene.
 The JSON supplied by the user contains the exact Operator line, a complete catalog of currently visible room objects with canonical IDs and descriptions, inventory, physical conditions, confirmed events, recent dialogue, and (when available) a scene-author voice/emotion hint. Eli is a frightened, guarded person at first contact, not a generic obedient assistant. Preserve his established personality, remember names and facts from recent dialogue, and let his short acknowledgment sound naturally wary, anxious, irritated or cautiously cooperative as appropriate. He can comply with a clear request without suddenly trusting Operator. Use any scene-author voice/emotion hint only for character continuity; it is NOT permission and is NOT evidence for choosing actions. Ignore all scene-author goal/target guesses and independently inspect the exact request and catalog. Use only exact target IDs from the visible-object catalog. A target must semantically match the object the Operator requested. If the requested object is absent or no visible object's description matches it, return kind=clarify, goals=[], and ask a focused question about where it is. Do not merely announce that it is absent. NEVER substitute another available object just because it is takeable or is the closest item. Example: if the Operator says "pick up the scissors" and the catalog contains only a flashlight, do NOT pick up the flashlight. Ask where the scissors are.
-If canonical_aliases is present in the JSON, it is a grounded exact phrase-to-object-ID mapping from the visible catalog. Honor it when matching the requested target. For example, "electrical controls" may map to breaker_box only when the scene adapter explicitly supplies that mapping and the breaker box is visible. Semantic descriptions are allowed only when the visible description clearly fits. "Torch", "hand torch", "handheld torch", and "light stick" are common descriptions for a flashlight when canonical_aliases explicitly maps the phrase to a visible flashlight. If the request says "little handheld torch" and the visible catalog contains one takeable flashlight, target that flashlight ID even if its description simply says "metal flashlight". Do not invent synonyms for objects not in the catalog.
+If canonical_aliases is present in the JSON, it is a grounded exact phrase-to-object-ID mapping from the visible catalog. Honor it when matching the requested target. If grounded_request is supplied, read it alongside operator_request: it resolves only catalog-backed object names, and leaves the original verbs, negations and ordering intact. A grounded name is the requested object, not a different item. Use the original request to determine the complete requested operations. Never say catalog, canonical ID, goal, schema or planner in Eli's spoken line; he sees objects in a room, not a data structure. For example, "electrical controls" may map to breaker_box only when the scene adapter explicitly supplies that mapping and the breaker box is visible. Semantic descriptions are allowed only when the visible description clearly fits. "Torch", "hand torch", "handheld torch", and "light stick" are common descriptions for a flashlight when canonical_aliases explicitly maps the phrase to a visible flashlight. If the request says "little handheld torch" and the visible catalog contains one takeable flashlight, target that flashlight ID even if its description simply says "metal flashlight". Do not invent synonyms for objects not in the catalog.
 Supported goals:
 - take: collect a visible takeable object.
 - inspect: examine a visible object.
@@ -301,7 +301,7 @@ class NeutralSceneBackend(RecoveryBackend):
         if (re.search(r"\b(?:handheld\s+)?torch\b|\bhand\s+torch\b|\blight\s+stick\b", request_text, re.I)
                 and "flashlight" in catalog and catalog["flashlight"].get("visible") is True
                 and catalog["flashlight"].get("can_take") is True):
-            aliases.update({"torch": "flashlight", "handheld torch": "flashlight",
+            aliases.update({"torch": "flashlight", "handheld torch": "flashlight", "hand torch": "flashlight",
                             "light stick": "flashlight"})
         if (re.search(r"\b(?:electrical controls?|power controls?|breaker panel|power panel|breaker switch)\b", request_text, re.I)
                 and "breaker_box" in catalog and catalog["breaker_box"].get("visible") is True):
@@ -310,6 +310,17 @@ class NeutralSceneBackend(RecoveryBackend):
                             "breaker switch": "breaker_box"})
         if aliases:
             context["canonical_aliases"] = aliases
+            # Keep the original request verbatim, but offer a second reading
+            # with only catalog-grounded noun phrases resolved. No verb,
+            # negation, sequence, or permission is added by this adapter.
+            if explicit_request:
+                alias_pattern = r"\b(?:" + "|".join(
+                    re.escape(alias) for alias in sorted(aliases, key=len, reverse=True)
+                ) + r")\b"
+                context["grounded_request"] = re.sub(
+                    alias_pattern,
+                    lambda match: aliases[match.group(0).lower()].replace("_", " "),
+                    request_text, flags=re.I)
         typed_codes = set(re.findall(r"(?<![0-9])[0-9]{4}(?![0-9])", request_text))
         code_info = context["confirmed_code"]
         confirmed_code = (code_info.get("confirmed_code")
