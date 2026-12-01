@@ -21,6 +21,7 @@ from urllib import request, error
 from ai_bridge.agent import Agent, LlamaCppBackend, SessionStore
 from ai_bridge.recovery import RecoveryAgent, RecoveryBackend
 from ai_bridge.scene_dialogue import IsolatedSceneBackend, IsolatedSceneCandidate
+from ai_bridge.neutral_scene import NeutralSceneBackend, NeutralSceneCandidate
 from ai_bridge.server import create_handler
 from ai_bridge.voice import LocalVoiceService, VoiceError, VoiceUnavailable, resolve_voice_engine
 from portable.supervisor import ModelSupervisor, exit_status, stop_child
@@ -122,6 +123,8 @@ def build_dialogue_backend(config: dict) -> LlamaCppBackend:
     Older profiles remain explicitly selectable for controlled local comparison.
     """
     profile = config.get("dialogue_profile")
+    if profile == "neutral_scene_dualpass":
+        return NeutralSceneBackend()
     if profile == "isolated_scene":
         return IsolatedSceneBackend()
     if profile == "separated_dialogue":
@@ -138,6 +141,8 @@ def build_dialogue_backend(config: dict) -> LlamaCppBackend:
 
 
 def dialogue_agent_type(backend):
+    if isinstance(backend, NeutralSceneBackend):
+        return NeutralSceneCandidate
     if isinstance(backend, IsolatedSceneBackend):
         return IsolatedSceneCandidate
     return RecoveryAgent if isinstance(backend, RecoveryBackend) else Agent
