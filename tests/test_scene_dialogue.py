@@ -57,3 +57,28 @@ class IsolatedSceneTests(unittest.TestCase):
         fallback = build_dialogue_backend({"dialogue_profile":"nov23_recovery"})
         self.assertIs(type(fallback), RecoveryBackend)
         self.assertIs(dialogue_agent_type(fallback), RecoveryAgent)
+
+
+class SceneReplayEvidenceTests(unittest.TestCase):
+    def test_compound_equivalence_is_not_exact_scope(self):
+        from tools.replay_scene_dialogue import score_scope
+        expected = [["take","flashlight",""],["use","flashlight","on"]]
+        self.assertEqual(score_scope("compound", expected, expected), (True, False))
+        self.assertEqual(score_scope("compound", expected[1:], expected), (False, True))
+        self.assertEqual(score_scope("compound", expected[:1], expected), (False, False))
+        self.assertEqual(score_scope("negative_pickup", expected[1:], expected[:1]), (False, False))
+
+    def test_rejected_action_does_not_count_as_correct_raw_intent(self):
+        from tools.replay_scene_dialogue import raw_action_scope, score_scope
+        raw = {"kind":"action","goals":[{"action":"enter_code","target":"keypad","argument":"1234"}]}
+        trace = [{"kind":"goal_model_proposal","details":{"proposal":raw}}]
+        self.assertEqual(score_scope("unseen_code", [], []), (True, False))
+        self.assertFalse(raw_action_scope(trace, []))
+        self.assertIsNone(raw_action_scope([], []))
+
+    def test_raw_scope_checks_original_planner_not_writer(self):
+        from tools.replay_scene_dialogue import raw_action_scope
+        baseline = {"kind":"conversation","goals":[]}
+        proposal = dict(baseline, scene_writer={"baseline":baseline})
+        trace = [{"kind":"goal_model_proposal","details":{"proposal":proposal}}]
+        self.assertTrue(raw_action_scope(trace, []))
