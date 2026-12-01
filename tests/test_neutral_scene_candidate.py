@@ -24,6 +24,8 @@ class NeutralSceneContractTests(unittest.TestCase):
             data = json.loads(messages[1]["content"])
             self.assertEqual(data["latest_line"], {"speaker":"Operator","line":user})
             self.assertEqual([h["speaker"] for h in data["recent_dialogue"]], ["Operator","Eli"])
+            self.assertEqual([h["source"] for h in data["recent_dialogue"]], ["operator_report","eli_prior_speech"])
+            self.assertEqual([h["turn"] for h in data["recent_dialogue"]], [1,2])
             self.assertEqual(data["Eli_confirmed_events"], [])
             self.assertIn("Eli_room", data)
             self.assertNotIn(user, messages[0]["content"])
@@ -526,3 +528,61 @@ class NeutralSceneContractTests(unittest.TestCase):
                 if visible:
                     self.assertEqual([(g["action"], g["target"], g["argument"]) for g in decision.actions],
                                      [("take","flashlight",""),("use","flashlight","on")])
+
+
+    def test_reported_speech_is_not_direct_instruction(self):
+        from ai_bridge.neutral_scene import is_explicit_physical_request
+        self.assertFalse(is_explicit_physical_request('You said "could you open the door?" Why?'))
+        self.assertFalse(is_explicit_physical_request("I saw you pick up the flashlight."))
+        self.assertTrue(is_explicit_physical_request("Never mind that. Turn that flashlight on please."))
+
+    def test_held_flashlight_after_conversation_preamble(self):
+        from ai_bridge.neutral_scene import requested_flashlight_state
+        request = "Not sure about that. Turn that flashlight on please."
+        self.assertEqual(requested_flashlight_state(request), "on")
+        self.assertEqual(requested_flashlight_state("Switch your torch off."), "off")
+        self.assertIsNone(requested_flashlight_state('You said "turn that flashlight on". Why?'))
+        backend = NeutralSceneBackend()
+        def fake(messages):
+            ctx = json.loads(messages[-1]["content"])
+            self.assertEqual(ctx["operator_request"], request)
+            self.assertEqual(ctx["visible_object_catalog"]["flashlight"]["held"], True)
+            return {"kind":"action","speech":"I'll switch it on.","emotion":"cautious",
+                    "goals":[{"action":"use","target":"flashlight","argument":"on"}]}
+        backend.original.plan_goals = fake
+        ctx = {"latest_line":{"speaker":"Operator","line":request},
+               "Eli_room":{"objects":{"flashlight":{"visible":True,"held":True,"can_take":False}},
+                           "inventory":["flashlight"]}}
+        result = backend.plan_goals([{"role":"system","content":"scene"},
+                                     {"role":"user","content":json.dumps(ctx)}])
+        self.assertEqual(result["goals"], [{"action":"use","target":"flashlight","argument":"on"}])
+        self.assertEqual(backend.last_model_calls, 1)
+
+    def test_repeat_repair_never_authorizes_action(self):
+        backend = NeutralSceneBackend()
+        previous = "I don't know if you can really see me through that screen."
+        responses = iter([{"kind":"conversation","speech":previous,"emotion":"cautious","goals":[]},
+                          {"kind":"action","speech":"I'll open the door.","emotion":"cautious",
+                           "goals":[{"action":"use","target":"exit_door","argument":""}]}])
+        backend.original.plan_goals = lambda messages: next(responses)
+        context = {"latest_line":{"speaker":"Operator","line":"I can see you. Can you acknowledge that?"},
+                   "recent_dialogue":[{"speaker":"Eli","line":previous}]}
+        result = backend.plan_goals([{"role":"system","content":"scene"},
+                                     {"role":"user","content":json.dumps(context)}])
+        self.assertEqual(result["goals"], [])
+        self.assertNotEqual(result["speech"], previous)
+        self.assertEqual(backend.last_model_calls, 2)
+
+    def test_repeat_repair_accepts_fresh_conversation(self):
+        backend = NeutralSceneBackend()
+        previous = "I don't know if you can really see me through that screen."
+        fresh = "Okay, I believe you can see me."
+        responses = iter([{"kind":"conversation","speech":previous,"emotion":"cautious","goals":[]},
+                          {"kind":"conversation","speech":fresh,"emotion":"cautious","goals":[]}])
+        backend.original.plan_goals = lambda messages: next(responses)
+        ctx = {"latest_line":{"speaker":"Operator","line":"I can see you."},
+               "recent_dialogue":[{"speaker":"Eli","line":previous}]}
+        result = backend.plan_goals([{"role":"system","content":"scene"},
+                                     {"role":"user","content":json.dumps(ctx)}])
+        self.assertEqual(result["speech"], fresh)
+        self.assertEqual(backend.last_model_calls, 2)
