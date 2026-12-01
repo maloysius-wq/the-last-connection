@@ -1,5 +1,6 @@
 """Isolated two-stage scene-author/action-planner experiment; not a released profile."""
 import json
+import re
 
 from ai_bridge.recovery import GroundedHistoricalAgent, RecoveryAgent, RecoveryBackend
 from ai_bridge.goals import known_code_context
@@ -18,7 +19,7 @@ These are format examples, not the current scene or a requested desk action."""
 
 ACTION_ONLY_CONTRACT = """You are Eli, physically inside the maintenance room. The remote speaker is Operator. This second pass has ONE narrow job: independently convert the exact latest Operator request into a complete, ordered physical-goal plan. Do not write a long scene.
 The JSON supplied by the user contains the exact Operator line, a complete catalog of currently visible room objects with canonical IDs and descriptions, inventory, physical conditions and confirmed events. Use only exact target IDs from that visible-object catalog. A target must semantically match the object the Operator requested. If the requested object is absent or no visible object's description matches it, return kind=clarify, goals=[], and ask what they mean. NEVER substitute another available object just because it is takeable or is the closest item. Example: if the Operator says "pick up the scissors" and the catalog contains only a flashlight, do NOT pick up the flashlight. Ask where the scissors are.
-Semantic descriptions are allowed only when the visible description clearly fits. Example: "the little handheld torch" can refer to flashlight only if the catalog describes flashlight as a handheld torch/flashlight. Do not invent synonyms for objects not in the catalog.
+Semantic descriptions are allowed only when the visible description clearly fits. "Torch", "hand torch", and "handheld torch" are common synonyms for flashlight. If the request says "little handheld torch" and the visible catalog contains one takeable flashlight, target that flashlight ID even if its description simply says "metal flashlight". Do not invent synonyms for objects not in the catalog.
 Supported goals:
 - take: collect a visible takeable object.
 - inspect: examine a visible object.
@@ -77,20 +78,71 @@ class NeutralSceneBackend(RecoveryBackend):
             return {"kind": "clarify", "speech": "I'm not sure what you mean. Could you clarify?",
                     "emotion": "cautious", "goals": []}
         room = supplied.get("Eli_room", {})
+        request_text = supplied.get("latest_line", {}).get("line", "")
         context = {
-            "operator_request": supplied.get("latest_line", {}).get("line", ""),
+            "operator_request": request_text,
             "visible_object_catalog": room.get("objects", {}),
             "inventory": room.get("inventory", []),
             "physical_conditions": room.get("conditions", {}),
             "confirmed_events": supplied.get("Eli_confirmed_events", []),
             "confirmed_code": supplied.get("confirmed_code", ""),
         }
+        catalog = context["visible_object_catalog"]
+        if (re.search(r"\b(?:handheld\s+)?torch\b|\bhand\s+torch\b", request_text, re.I)
+                and "flashlight" in catalog
+                and catalog["flashlight"].get("can_take") is True):
+            context["canonical_aliases"] = {"torch": "flashlight", "handheld torch": "flashlight"}
+        typed_codes = set(re.findall(r"(?<![0-9])[0-9]{4}(?![0-9])", request_text))
+        code_info = context["confirmed_code"]
+        confirmed_code = (code_info.get("confirmed_code")
+                          if isinstance(code_info, dict) else None)
+        keypad_entry = (re.search(r"\b(?:keypad|pin|code)\b", request_text, re.I)
+                        and re.search(r"\b(?:enter|type|input|punch|key\s+in)\b",
+                                      request_text, re.I))
+        if keypad_entry and (len(typed_codes) > 1 or (not typed_codes and not confirmed_code)):
+            reason = "multiple_codes" if len(typed_codes) > 1 else "missing_code"
+            speech = ("I see more than one possible code. Which four digits should I enter?"
+                      if reason == "multiple_codes" else
+                      "I don't know the code yet. What four digits should I enter?")
+            self.last_plan_trace["action_planner"] = {
+                "kind": "clarify", "reason": reason, "goals": []}
+            return {"kind": "clarify", "speech": speech,
+                    "emotion": "cautious", "goals": []}
         action_messages = [
             {"role": "system", "content": ACTION_ONLY_CONTRACT},
             {"role": "user", "content": json.dumps(context, ensure_ascii=False, separators=(",", ":"))},
         ]
         self.last_model_calls = 2
         action_plan = super().plan_goals(action_messages)
+        # Repair only information unambiguous from the current request or
+        # confirmed engine clue; never invent an action target or code.
+        if isinstance(action_plan, dict) and action_plan.get("kind") == "action":
+            goals = action_plan.get("goals")
+            if not isinstance(goals, list) or not goals:
+                action_plan = {"kind": "clarify",
+                               "speech": "I'm not sure which physical action you want me to take. Could you clarify?",
+                               "emotion": "cautious", "goals": []}
+            else:
+                code_goals = [g for g in goals if isinstance(g, dict)
+                              and g.get("action") == "enter_code"
+                              and g.get("target") == "keypad"]
+                if code_goals:
+                    code_argument = (next(iter(typed_codes)) if len(typed_codes) == 1
+                                     else "known" if confirmed_code else "")
+                    if not code_argument:
+                        action_plan = {"kind": "clarify",
+                                       "speech": "I don't know the code yet. What four digits should I enter?",
+                                       "emotion": "cautious", "goals": []}
+                    else:
+                        for goal in code_goals:
+                            goal["argument"] = code_argument
+        if isinstance(action_plan, dict) and action_plan.get("kind") in ("clarify", "conversation"):
+            if not str(action_plan.get("speech", "")).strip():
+                speech = ("Do you mean the flashlight on the desk?"
+                          if context.get("canonical_aliases") else
+                          "I'm not sure I understand. Could you clarify what you want me to do?")
+                action_plan["speech"] = speech
+                action_plan["emotion"] = action_plan.get("emotion") or "cautious"
         self.last_plan_trace["action_planner"] = action_plan
         return action_plan
 
