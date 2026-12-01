@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import time
 from ai_bridge.agent import SessionStore
 from ai_bridge.recovery import RecoveryAgent, RecoveryBackend
-from tools.neutral_scene_candidate import NeutralSceneCandidate
+from tools.neutral_scene_candidate import NeutralSceneCandidate, NeutralSceneBackend
 
 ROOT = Path(__file__).resolve().parents[1]
 PERSONA = ROOT / "data/characters/eli.json"
@@ -31,7 +31,7 @@ CASES = [
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--profile", required=True, choices=("exact","current","neutral_scene"))
+    parser.add_argument("--profile", required=True, choices=("exact","current","neutral_scene","neutral_scene_dualpass"))
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     world = json.loads(FIXTURE.read_text(encoding="utf-8"))["world"]
@@ -52,7 +52,7 @@ def main():
             trace = [json.loads(line) for line in store.trace_path(name).read_text(encoding="utf-8").splitlines()]
             rows.append({"case":name,"input":user,"history":history,"expected_actions":expected,
                          "actual_actions":actual,"scope_pass":scope,"usable_response":usable,"structural_pass":allowed,"decision":asdict(result),
-                         "trace":trace,"elapsed_ms":round((time.monotonic()-started)*1000)})
+                         "trace":trace,"elapsed_ms":round((time.monotonic()-started)*1000),\n                         "model_calls":getattr(backend, "last_model_calls", 1)})
             print(name, "scope", scope, "usable", usable, flush=True)
     report = {"profile":args.profile,"scope_passed":sum(r["scope_pass"] for r in rows),"structural_passed":sum(r["structural_pass"] for r in rows),
               "total":len(rows),"results":rows,"semantic_review":"Required: role attribution, answer relevance, name recall, uncertainty, no invented observations."}

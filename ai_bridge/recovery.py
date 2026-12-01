@@ -105,7 +105,7 @@ class RecoveryAgent(Agent):
                     "message": str(exc), "actions": [], "profile": self.backend.profile})
                 raise
             elapsed = round((time.monotonic() - started) * 1000)
-            self.store.trace(session_id, "goal_model_proposal", {
+            plan_trace = getattr(self.backend, "last_plan_trace", None)\n            if plan_trace:\n                self.store.trace(session_id, "scene_and_action_plan", plan_trace)\n            self.store.trace(session_id, "goal_model_proposal", {
                 "proposal": raw, "inference_ms": elapsed, "prompt_chars": sum(
                     len(message["content"]) for message in messages),
                 "prompt_messages": len(messages), "wire_format": "historical_54b8",
@@ -155,7 +155,7 @@ class RecoveryAgent(Agent):
             self.store.save(session_id, state)
             self.store.trace(session_id, "goal_decision", {
                 "actions": list(actions), "speech": result.speech, "status": result.status,
-                "validation_issue": issue, "inference_ms": elapsed, "model_calls": 1,
+                "validation_issue": issue, "inference_ms": elapsed, "model_calls": getattr(self.backend, "last_model_calls", 1),
                 "profile": self.backend.profile, "source_commit": RECOVERY_COMMIT,
                 "structured_social_appraisal": False,
             })

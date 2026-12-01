@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [neutral_scene]
+        profile: [current, neutral_scene_dualpass]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

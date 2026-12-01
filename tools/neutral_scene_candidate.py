@@ -1,7 +1,7 @@
 """Isolated one-call scene-author experiment, not a released gameplay profile."""
 import json
 from ai_bridge.recovery import GroundedHistoricalAgent, RecoveryAgent
-from ai_bridge.goals import known_code_context
+from ai_bridge.goals import known_code_context, GOAL_INSTRUCTIONS
 
 SCENE_CONTRACT = """Write the next beat of an interactive psychological horror scene.
 Two people are talking. Eli is confined in a maintenance room. Operator is a separate person whose voice reaches Eli through a speaker. Eli knows only his own current surroundings, confirmed events, and what Operator has said. Operator's descriptions are reports, not Eli's perceptions. The writer is neither person.
@@ -30,7 +30,54 @@ class NeutralSceneAgent(GroundedHistoricalAgent):
         return [{"role": "system", "content": SCENE_CONTRACT},
                 {"role": "user", "content": json.dumps(context, ensure_ascii=False, separators=(",", ":"))}]
 
-class NeutralSceneCandidate(RecoveryAgent):
+
+
+ACTION_ONLY_CONTRACT = """You are Eli. The remote speaker is Operator. This second pass has ONE narrow job: independently convert the exact latest Operator request into a complete, ordered physical-goal plan. Do not write a long scene or invent actions.
+The JSON supplied by the user contains the exact Operator line, the visible object catalog with canonical IDs and descriptions, inventory, current physical conditions, confirmed events, and a first-pass scene classification. The object catalog is the complete list of things you can currently see. Use a target ID only when its description actually matches the object the Operator requested. If the requested object is absent or no visible object's description matches it, return kind=clarify, goals=[], and ask what they mean. NEVER substitute a different visible object just because it is takeable or is the closest available item. Example: if the Operator says "pick up the scissors" and the visible catalog contains only a flashlight, do NOT pick up the flashlight. Ask where the scissors are.
+Semantic descriptions are allowed when they clearly identify an existing object: if the Operator says "the little handheld torch" and the visible flashlight description says it is a handheld flashlight, target flashlight. Do not invent synonyms for objects not in the catalog.
+Return every requested end state in order. Example: "Pick up the flashlight and turn it on" means take/flashlight then use/flashlight/on (or use/flashlight/on if that single engine action performs both). It must never return take alone. "Pick up the flashlight but leave it switched off" means take/flashlight only; do NOT issue use/off unless the Operator explicitly asks you to switch it off. A hypothetical or question about an action is not permission to perform it. "What would happen if you opened the door?" is conversation, with no goals.
+If asked to enter a keypad code but no four digits were supplied and no code is among confirmed observations, clarify. Never guess or substitute an unrelated action.
+For a clear physical request, kind=action and goals contain only the requested physical operations. For a missing object, unknown code, or genuine ambiguity, kind=clarify and goals=[]. For conversation, kind=conversation and goals=[]. Speech for an action must be a short, natural future-tense acknowledgment such as "I'll pick up the flashlight and turn it on." Never claim an action has already happened. Do not output bare labels such as "take flashlight".
+The first-pass scene classification is not authoritative. Independently check the exact Operator line and object catalog. Do not copy any suggested target blindly.
+""" 
+
+class NeutralSceneBackend(RecoveryBackend):
+    """One scene-author call; a second action-only pass only for physical requests."""
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.profile = "neutral_scene_dualpass"
+        self.last_model_calls = 0
+        self.last_plan_trace = {}
+
+    def plan_goals(self, messages, *, on_speech=None):
+        self.last_model_calls = 1
+        self.last_plan_trace = {}
+        scene = super().plan_goals(messages)
+        self.last_plan_trace = {"scene_author": scene}
+        if not isinstance(scene, dict) or scene.get("kind") != "action":
+            return scene
+        try:
+            supplied = json.loads(messages[-1]["content"])
+        except (KeyError, TypeError, ValueError):
+            return {"kind": "clarify", "speech": "I'm not sure what you mean. Could you clarify?", "emotion": "cautious", "goals": []}
+        room = supplied.get("Eli_room", {})
+        context = {
+            "operator_request": supplied.get("latest_line", {}).get("line", ""),
+            "visible_object_catalog": room.get("objects", {}),
+            "inventory": room.get("inventory", []),
+            "physical_conditions": room.get("conditions", {}),
+            "confirmed_events": supplied.get("Eli_confirmed_events", []),
+            "confirmed_code": supplied.get("confirmed_code", ""),
+        }
+        action_messages = [
+            {"role": "system", "content": GOAL_INSTRUCTIONS + "\\n\\n" + ACTION_ONLY_CONTRACT},
+            {"role": "user", "content": json.dumps(context, ensure_ascii=False, separators=(",", ":"))},
+        ]
+        action_plan = super().plan_goals(action_messages)
+        self.last_model_calls = 2
+        self.last_plan_trace["action_planner"] = action_plan
+        return action_plan
+\n\nclass NeutralSceneCandidate(RecoveryAgent):
     def __init__(self, backend, store, personality_path):
         if backend.exact_context:
             raise ValueError("Exact historical baseline is not an experiment")
