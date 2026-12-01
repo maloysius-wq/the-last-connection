@@ -112,6 +112,9 @@ class RecoveryAgent(Agent):
                 "streaming": False, "route": self.backend.profile,
                 "source_commit": RECOVERY_COMMIT,
                 "knowledge_context": "archived" if self.backend.exact_context else "firsthand_only"})
+            if self.backend.profile == "neutral_scene_dualpass":
+                self.store.trace(session_id, "neutral_scene_planner_trace",
+                                 self.backend.last_plan_trace)
             raw = raw if isinstance(raw, dict) else {}
             kind, goals = raw.get("kind"), raw.get("goals")
             emotion = raw.get("emotion")
@@ -156,7 +159,7 @@ class RecoveryAgent(Agent):
             self.store.trace(session_id, "goal_decision", {
                 "actions": list(actions), "speech": result.speech, "status": result.status,
                 "validation_issue": issue, "inference_ms": elapsed,
-                "model_calls": 2 if raw.get("scene_writer") else 1,
+                "model_calls": getattr(self.backend, "last_model_calls", 2 if raw.get("scene_writer") else 1),
                 "profile": self.backend.profile, "source_commit": RECOVERY_COMMIT,
                 "structured_social_appraisal": False,
             })
