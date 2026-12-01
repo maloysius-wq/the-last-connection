@@ -32,7 +32,7 @@ class RecoveryTests(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.store = SessionStore(Path(tmp.name))
-        self.backend = build_dialogue_backend({})
+        self.backend = build_dialogue_backend({"dialogue_profile": "nov23_recovery"})
         self.agent = RecoveryAgent(self.backend, self.store, PERSONA)
 
     def test_original_blob_identity(self):
@@ -155,4 +155,4 @@ class RecoveryTests(unittest.TestCase):
 
     def test_separated_profile_preserved_for_comparison(self):
         self.assertTrue(build_dialogue_backend({"dialogue_profile": "separated_dialogue"}).separate_understanding)
-        self.assertIsInstance(build_dialogue_backend({"compact_dialogue": True}), RecoveryBackend)
+        self.assertIs(type(build_dialogue_backend({"dialogue_profile": "nov23_recovery", "compact_dialogue": True})), RecoveryBackend)
