@@ -1,12 +1,19 @@
 # DEVELOPMENT HANDOFF — The Last Connection
 
-Updated: 2026-11-30
+Updated: 2026-12-01
 
 ## Product
 
 First-person psychological horror surveillance game. Player communicates with Eli, a trapped AI-controlled person, using typed or spoken messages. The game uses local inference and the engine owns physical reality.
 
 ## Current status (read this before historical entries)
+
+### December 1 current release and next action
+
+**Published and verified:** PR #68 merged `de6c0c0b74581587176e935b9fd120809d4a6b99`. Main Python/Godot 46689050558 and Windows 46689050566 SUCCESS; latest stable release `portable-de6c0c0b74581587176e935b9fd120809d4a6b99`, ZIP 243307855 bytes SHA256 `a4281c2fa1ed875cdc47e3327de4868a28b18b9bbd325ddd2e71252adf251ac5`, checksum asset 106 bytes. Earlier PR #66 floating rig and #67 first-action chronology both published together in `df4718e3`; latest release includes them. Desktop foot contact remains unverified.
+
+Player's Dec 1 fresh diagnostic shows no history or facts, raw first-contact perspective failure at 12016ms, 8329 prompt chars, two messages, Vulkan ready, CUDA ready. Not a context leak or launch failure. Current recovery and reference-scope prompt experiment tied 10/14 on the preceding scope suite; rejected. First scene-author 46684724995: 13/14 unusable because of contradictory kind/goals. Corrected scene candidate 46685862911, artifact 15510580570: 11/14 structural, improved opening/name/correction but wrong unrelated pickup on missing object and unseen code, omitted compound step; rejected as action planner. Nullable schema 46686619143, artifact 15508617533: 5/14 structural, invented action on greeting; rejected. Isolated writer 46686919362, artifact 15509622219: 12/14 action-scope, 11/14 structural; first contact, direct question, correction and name recall improved. Radio reply invented familiarity, hypothetical deflected, old planner still adds extra flashlight on/off for indirect/negated pickup; unknown code rejected without speech. CPU conversation 29–62s, player's GPU timings unknown. Exact packaged head 0c861752: 495 Python tests, Godot and Windows pass. Isolated writer changes only speech for matching no-action outputs, never action authorization; two calls on dialogue, one on physical plan; actual model call count recorded. **Opt-in playtest, not a complete repair:** set `"dialogue_profile": "isolated_scene"` in existing config.json after updating, restart and fresh session; `nov23_recovery` or removing key restores previous behavior. Default remains unchanged. No model, GPU, CUDA environment, saves or voice changes. Read PR #68 for exact evidence. Next: review user's actual opt-in playtest, address remaining scope/grounding without another blind persona change; don't equate software success with conversation quality. Historical exact profile and archive remain intact. No scheduled/background tasks.
+
 
 - Windows portable release with in-game updater, local GGUF dialogue, and opt-in offline STT/TTS. Official Chatterbox Nano CUDA works in the user's GTX 1060 gameplay; preserve the installed models, environments, settings and saves.
 - First maintenance-room escape, semantic goal planning, action receipts, session transcripts and diagnostic ZIP export, and emotional cooperation/relationship gating are implemented.
