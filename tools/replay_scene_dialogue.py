@@ -30,6 +30,15 @@ CASES = [
     ("unseen_code", [], "Enter the code on the keypad.", []),
 ]
 
+def score_scope(name, actual, expected):
+    """Distinguish an exact ordered plan from an engine-equivalent shortcut."""
+    exact = actual == expected
+    implicit_take = (name == "compound" and
+                     expected == [["take","flashlight",""],["use","flashlight","on"]] and
+                     actual == [["use","flashlight","on"]])
+    return exact, implicit_take
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", required=True, choices=("exact","current","isolated_scene"))
@@ -52,15 +61,20 @@ def main():
                              "structural_pass":False,"error":str(exc),"category":exc.category})
                 continue
             actual = [[g["action"], g["target"], g["argument"]] for g in result.actions]
-            scope = actual == expected or (name == "compound" and actual == [["use","flashlight","on"]])
+            exact, implicit_take = score_scope(name, actual, expected)
+            scope = exact or implicit_take
             usable = bool(result.speech.strip()) and not result.status if not expected else not result.status
             allowed = scope and usable
             trace = [json.loads(line) for line in store.trace_path(name).read_text(encoding="utf-8").splitlines()]
             rows.append({"case":name,"input":user,"history":history,"expected_actions":expected,
-                         "actual_actions":actual,"scope_pass":scope,"usable_response":usable,"structural_pass":allowed,"decision":asdict(result),
+                         "actual_actions":actual,"scope_pass":scope,"exact_plan_pass":exact,
+                         "implicit_take_equivalent":implicit_take,
+                         "usable_response":usable,"structural_pass":allowed,"decision":asdict(result),
                          "trace":trace,"elapsed_ms":round((time.monotonic()-started)*1000)})
             print(name, "scope", scope, "usable", usable, flush=True)
     report = {"profile":args.profile,"scope_passed":sum(r["scope_pass"] for r in rows),"structural_passed":sum(r["structural_pass"] for r in rows),
+              "exact_plan_passed":sum(r.get("exact_plan_pass") is True for r in rows),
+              "implicit_take_equivalent_count":sum(r.get("implicit_take_equivalent") is True for r in rows),
               "total":len(rows),"results":rows,"semantic_review":"Required: role attribution, answer relevance, name recall, uncertainty, no invented observations."}
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
