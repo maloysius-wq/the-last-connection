@@ -264,6 +264,56 @@ class NeutralSceneAgent(GroundedHistoricalAgent):
                 {"role": "user", "content": json.dumps(context, ensure_ascii=False, separators=(",", ":"))}]
 
 
+def dialogue_provenance(history, request):
+    """Derive narrow, verifiable attribution evidence from speaker-tagged lines.
+
+    This does not infer whether a statement is true, or authorize actions.
+    Only an explicit reference to Eli's words plus a matching prior utterance
+    (or an immediate deictic reference) establishes an ownership correction.
+    """
+    eli = [entry for entry in history if entry.get("speaker") == "Eli"]
+    if not eli:
+        return {}
+    def normalize(line):
+        return " ".join(re.findall(r"\w+", str(line).casefold()))
+    latest = normalize(eli[-1].get("line", ""))
+    repeats = [entry for entry in eli[:-1] if normalize(entry.get("line", "")) == latest]
+    if len(latest.split()) >= 8 and repeats and re.search(
+            r"\b(?:repeat(?:ed|ing)?|same (?:reply|answer|thing|words)|said that already)\b", request, re.I):
+        return {"type": "verified_eli_repetition", "speaker": "Eli",
+                "statement": eli[-1]["line"], "occurrences": len(repeats) + 1}
+    if not re.search(r"\byou\b.{0,70}\b(?:said|mentioned|brought (?:that|it|this) up|"
+                     r"brought up|introduced|asked|suggested|were (?:the one|talking))\b", request, re.I):
+        return {}
+    words = set(normalize(request).split()) - {
+        "you", "your", "were", "one", "that", "this", "what", "about",
+        "said", "brought", "mentioned", "asked", "introduced", "suggested",
+        "talking", "which", "there", "have", "with", "just", "when", "did"}
+    matches = [(len(words & set(normalize(entry.get("line", "")).split())), entry)
+               for entry in eli]
+    score, entry = max(reversed(matches), key=lambda item: item[0])
+    if score == 0:
+        # An immediate reference to "that" can refer to the last Eli line,
+        # but never guess a remote or ambiguous topic from distant history.
+        if not (history[-1].get("speaker") == "Eli" and re.search(
+                r"\b(?:that|it|this)\b", request, re.I)):
+            return {}
+        entry = eli[-1]
+    return {"type": "eli_prior_statement_reference", "speaker": "Eli",
+            "statement": entry.get("line", ""), "turn": entry.get("turn")}
+
+
+def contradicts_provenance(speech, evidence):
+    if evidence.get("type") == "verified_eli_repetition":
+        return bool(re.search(r"\bi\s+(?:didn['’]t|did not|haven['’]t|have not|never)\s+repeat"
+                              r"|\byou(?:['’]re| are| keep| have|['’]ve)\s+repeat", speech, re.I))
+    if evidence.get("type") == "eli_prior_statement_reference":
+        return bool(re.search(r"\bi\s+(?:didn['’]t|did not|never|haven['’]t|have not)\s+"
+                              r"(?:say|bring|mention|ask|suggest|introduce)"
+                              r"|\bwhat\b[^.!?]{0,45}\bare you talking about\b", speech, re.I))
+    return False
+
+
 class NeutralSceneBackend(RecoveryBackend):
     """One scene-author call normally; bounded repair for exact repeated speech."""
     def __init__(self, *args, **kwargs):
@@ -294,23 +344,38 @@ class NeutralSceneBackend(RecoveryBackend):
                 "routing": "single_pass_action_planner",
             }
         else:
+            evidence = dialogue_provenance(supplied.get("recent_dialogue", []), request_text)
+            if evidence:
+                # The application, not the model, identifies the speaker of the
+                # matching history entry. It is evidence of speech, not of truth.
+                supplied["verified_dialogue_reference"] = evidence
+                messages = [dict(message) for message in messages]
+                messages[-1]["content"] = json.dumps(supplied, ensure_ascii=False, separators=(",", ":"))
+                messages[0]["content"] += (
+                    "\nThe verified_dialogue_reference is transcript evidence. Own the "
+                    "identified prior statement, acknowledge verified repetition, answer the "
+                    "latest question, and distinguish speculation from facts. Do not deny "
+                    "the recorded statement or blame Operator for it.")
             scene = super().plan_goals(messages)
             self.last_model_calls = 1
             if not isinstance(scene, dict):
                 scene = {"kind": "clarify", "speech": "I'm not sure I understand. Could you explain that a little more?",
                          "emotion": "cautious", "goals": []}
             self.last_plan_trace = {"scene_author": dict(scene)}
+            if evidence:
+                self.last_plan_trace["verified_dialogue_reference"] = evidence
             if scene.get("kind") in ("conversation", "clarify") and scene.get("goals") == []:
                 previous = [entry.get("line", "") for entry in supplied.get("recent_dialogue", [])
                             if entry.get("speaker") == "Eli"]
                 normalize = lambda value: " ".join(re.findall(r"\w+", str(value).casefold()))
                 draft = normalize(scene.get("speech", ""))
                 repeats = {normalize(line) for line in previous if normalize(line)}
-                if len(draft.split()) >= 8 and draft in repeats:
+                if ((len(draft.split()) >= 8 and draft in repeats)
+                        or contradicts_provenance(str(scene.get("speech", "")), evidence)):
                     # A repeated draft never becomes a second action-authorizing pass.
                     repair = [dict(message) for message in messages]
                     repair[0]["content"] += (
-                        "\nYour draft repeated a previous Eli reply. Answer ONLY the latest "
+                         "\nYour draft repeated a previous Eli reply or contradicted the transcript. Answer ONLY the latest "
                         "Operator line with a new, relevant response. Own your prior words; "
                         "do not attribute them to Operator. Conversation only, goals=[].")
                     revised = super().plan_goals(repair)
@@ -318,11 +383,16 @@ class NeutralSceneBackend(RecoveryBackend):
                     self.last_plan_trace["repeat_repair"] = revised
                     if (isinstance(revised, dict) and revised.get("kind") in ("conversation", "clarify")
                             and revised.get("goals") == [] and normalize(revised.get("speech", ""))
-                            and normalize(revised.get("speech", "")) not in repeats):
+                            and normalize(revised.get("speech", "")) not in repeats
+                            and not contradicts_provenance(str(revised.get("speech", "")), evidence)):
                         scene = revised
                     else:
                         scene = {"kind": "conversation", "goals": [], "emotion": "cautious",
-                                 "speech": "Sorry, I'm repeating myself. What were you asking me?"}
+                                 "speech": ("You're right, I repeated myself. Sorry."
+                                            if evidence.get("type") == "verified_eli_repetition" else
+                                            "I did say that. I may have been mistaken."
+                                            if evidence.get("type") == "eli_prior_statement_reference" else
+                                            "Sorry, I'm repeating myself. What were you asking me?")}
             if scene.get("kind") != "action":
                 if is_remote_display_location_correction(request_text):
                     scene["speech"] = acknowledge_remote_display_correction(
