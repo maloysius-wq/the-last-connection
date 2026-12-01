@@ -49,7 +49,7 @@ class NeutralSceneContractTests(unittest.TestCase):
         scene_context = {
             "Eli_room":{"objects":{"flashlight":{"description":"a handheld flashlight"}},
                         "inventory":[],"conditions":{}},
-            "latest_line":{"speaker":"Operator","line":"Pick up the scissors."},
+            "latest_line":{"speaker":"Operator","line":"Would picking up the scissors help?"},
             "Eli_confirmed_events":[],"confirmed_code":"",
         }
         messages = [{"role":"system","content":"scene"},
@@ -91,19 +91,17 @@ class NeutralSceneContractTests(unittest.TestCase):
                    "Eli_confirmed_events":[],"confirmed_code":{"confirmed_code":None}}
         result = backend.plan_goals([{"role":"system","content":"scene"},
                                      {"role":"user","content":json.dumps(context)}])
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 0)
         self.assertEqual(result["kind"], "clarify")
         self.assertEqual(result["goals"], [])
         self.assertIn("four digits", result["speech"])
-        self.assertEqual(backend.last_model_calls, 1)
+        self.assertEqual(backend.last_model_calls, 0)
 
     def test_torch_alias_is_passed_as_flashlight_target(self):
         backend = NeutralSceneBackend()
         calls = []
         def fake(messages):
             calls.append(messages)
-            if len(calls) == 1:
-                return {"kind":"action","speech":"I'll pick it up.","emotion":"cautious","goals":[]}
             context = json.loads(messages[-1]["content"])
             self.assertEqual(context["canonical_aliases"]["torch"], "flashlight")
             return {"kind":"action","speech":"I'll pick up the flashlight.",
@@ -113,9 +111,11 @@ class NeutralSceneContractTests(unittest.TestCase):
         context = {"Eli_room":{"objects":{"flashlight":{"description":"A metal flashlight resting on the desk.","visible":True,"can_take":True}},
                                "inventory":[],"conditions":{}},
                    "latest_line":{"speaker":"Operator","line":"Could you lift the little handheld torch from the desk?"},
-                   "Eli_confirmed_events":[],"confirmed_code":{"confirmed_code":None}}
+                   "recent_dialogue":[],"Eli_confirmed_events":[],"confirmed_code":{"confirmed_code":None}}
         result = backend.plan_goals([{"role":"system","content":"scene"},
                                      {"role":"user","content":json.dumps(context)}])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(backend.last_model_calls, 1)
         self.assertEqual(result["kind"], "action")
         self.assertEqual(result["goals"][0]["target"], "flashlight")
 
@@ -160,60 +160,57 @@ class NeutralSceneContractTests(unittest.TestCase):
         backend.original.plan_goals = fake
         context = {"Eli_room":{"objects":{"flashlight":{"description":"A metal flashlight","can_take":True}},
                                "inventory":[],"conditions":{}},
-                   "latest_line":{"speaker":"Operator","line":"Pick up the flashlight."},
+                   "latest_line":{"speaker":"Operator","line":"Would picking up the flashlight help?"},
                    "Eli_confirmed_events":[],"confirmed_code":{"confirmed_code":None}}
         result = backend.plan_goals([{"role":"system","content":"scene"},
                                      {"role":"user","content":json.dumps(context)}])
         self.assertEqual(result["emotion"], "afraid")
 
 
-    def test_polite_physical_request_routes_even_if_scene_author_refuses(self):
+    def test_polite_physical_request_routes_directly_to_action_planner(self):
         backend = NeutralSceneBackend()
         calls = []
         def fake(messages):
             calls.append(messages)
-            if len(calls) == 1:
-                return {"kind":"conversation","speech":"I don't know what you want with it.",
-                        "emotion":"afraid","goals":[]}
             context = json.loads(messages[-1]["content"])
-            self.assertEqual(context["scene_author_kind"], "conversation")
-            self.assertEqual(context["canonical_aliases"]["torch"], "flashlight")
+            self.assertEqual(context["scene_author_kind"], "skipped_explicit_player_command")
+            self.assertEqual(context["recent_dialogue"], [{"speaker":"Operator","line":"I'm Alex."}])
             return {"kind":"action","speech":"I'll lift the flashlight from the desk.",
-                    "emotion":"calm","goals":[{"action":"take","target":"flashlight","argument":""}]}
+                    "emotion":"afraid","goals":[{"action":"take","target":"flashlight","argument":""}]}
         backend.original.plan_goals = fake
         context = {"Eli_room":{"objects":{"flashlight":{"description":"A metal flashlight on the desk.",
                                                        "visible":True,"can_take":True}},
                                "inventory":[],"conditions":{}},
                    "latest_line":{"speaker":"Operator","line":"Could you lift the little handheld torch from the desk?"},
+                   "recent_dialogue":[{"speaker":"Operator","line":"I'm Alex."}],
                    "Eli_confirmed_events":[],"confirmed_code":{"confirmed_code":None}}
         result = backend.plan_goals([{"role":"system","content":"scene"},
                                      {"role":"user","content":json.dumps(context)}])
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(backend.last_model_calls, 1)
         self.assertEqual(result["kind"], "action")
         self.assertEqual(result["goals"][0]["target"], "flashlight")
-        self.assertEqual(backend.last_plan_trace["routing_override"], "explicit_player_action_request")
+        self.assertEqual(backend.last_plan_trace["routing"], "single_pass_action_planner")
 
     def test_electrical_controls_alias_routes_inspection(self):
         backend = NeutralSceneBackend()
         calls = []
         def fake(messages):
             calls.append(messages)
-            if len(calls) == 1:
-                return {"kind":"conversation","speech":"What do you want me to do with it?",
-                        "emotion":"afraid","goals":[]}
             context = json.loads(messages[-1]["content"])
             self.assertEqual(context["canonical_aliases"]["electrical controls"], "breaker_box")
-            return {"kind":"action","speech":"I'll examine the breaker box.",
+            return {"kind":"action","speech":"I'll examine the electrical controls.",
                     "emotion":"cautious","goals":[{"action":"inspect","target":"breaker_box","argument":""}]}
         backend.original.plan_goals = fake
         context = {"Eli_room":{"objects":{"breaker_box":{"description":"A breaker box on the back wall.",
                                                        "visible":True,"can_take":False}},
                                "inventory":[],"conditions":{}},
                    "latest_line":{"speaker":"Operator","line":"Examine the electrical controls on the back wall."},
-                   "Eli_confirmed_events":[],"confirmed_code":{"confirmed_code":None}}
+                   "recent_dialogue":[],"Eli_confirmed_events":[],"confirmed_code":{"confirmed_code":None}}
         result = backend.plan_goals([{"role":"system","content":"scene"},
                                      {"role":"user","content":json.dumps(context)}])
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(backend.last_model_calls, 1)
         self.assertEqual(result["kind"], "action")
         self.assertEqual(result["goals"][0]["target"], "breaker_box")
 
@@ -250,6 +247,83 @@ class NeutralSceneContractTests(unittest.TestCase):
                    "Eli_confirmed_events":[],"confirmed_code":{"confirmed_code":None}}
         result = backend.plan_goals([{"role":"system","content":"scene"},
                                      {"role":"user","content":json.dumps(context)}])
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 0)
+        self.assertEqual(backend.last_model_calls, 0)
         self.assertEqual(result["kind"], "clarify")
         self.assertIn("four digits", result["speech"])
+
+
+    def test_direct_polite_action_uses_one_model_call_and_grounded_alias(self):
+        backend = NeutralSceneBackend()
+        calls = []
+        def fake(messages):
+            calls.append(messages)
+            context = json.loads(messages[-1]["content"])
+            self.assertEqual(context["canonical_aliases"]["torch"], "flashlight")
+            self.assertEqual(context["scene_author_kind"], "skipped_explicit_player_command")
+            self.assertEqual(context["recent_dialogue"], [])
+            return {"kind":"action","speech":"I'll lift the flashlight from the desk.",
+                    "emotion":"cautious","goals":[{"action":"take","target":"flashlight","argument":""}]}
+        backend.original.plan_goals = fake
+        context = {"Eli_room":{"objects":{"flashlight":{"description":"A metal flashlight on the desk.",
+                                                       "visible":True,"can_take":True}},
+                               "inventory":[],"conditions":{}},
+                   "latest_line":{"speaker":"Operator","line":"Could you lift the little handheld torch from the desk?"},
+                   "recent_dialogue":[],"Eli_confirmed_events":[],"confirmed_code":{"confirmed_code":None}}
+        result = backend.plan_goals([{"role":"system","content":"scene"},
+                                     {"role":"user","content":json.dumps(context)}])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(backend.last_model_calls, 1)
+        self.assertEqual(result["kind"], "action")
+        self.assertEqual(result["goals"], [{"action":"take","target":"flashlight","argument":""}])
+        self.assertEqual(backend.last_plan_trace["routing"], "single_pass_action_planner")
+
+    def test_unrequested_flashlight_activation_is_removed(self):
+        backend = NeutralSceneBackend()
+        calls = []
+        def fake(messages):
+            calls.append(messages)
+            return {"kind":"action","speech":"I'll pick up the flashlight and turn it on.",
+                    "emotion":"cautious","goals":[
+                        {"action":"take","target":"flashlight","argument":""},
+                        {"action":"use","target":"flashlight","argument":"on"}]}
+        backend.original.plan_goals = fake
+        context = {"Eli_room":{"objects":{"flashlight":{"description":"A metal flashlight on the desk.",
+                                                       "visible":True,"can_take":True}},
+                               "inventory":[],"conditions":{}},
+                   "latest_line":{"speaker":"Operator","line":"Could you lift the little handheld torch from the desk?"},
+                   "recent_dialogue":[],"Eli_confirmed_events":[],"confirmed_code":{"confirmed_code":None}}
+        result = backend.plan_goals([{"role":"system","content":"scene"},
+                                     {"role":"user","content":json.dumps(context)}])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(result["goals"], [{"action":"take","target":"flashlight","argument":""}])
+        self.assertEqual(result["speech"], "I'll pick up the flashlight.")
+        self.assertTrue(backend.last_plan_trace["removed_unrequested_flashlight_state"])
+
+    def test_flashlight_state_requires_an_explicit_positive_instruction(self):
+        from tools.neutral_scene_candidate import requested_flashlight_state
+        self.assertIsNone(requested_flashlight_state("Pick up the flashlight."))
+        self.assertIsNone(requested_flashlight_state("Could you lift the little handheld torch?"))
+        self.assertIsNone(requested_flashlight_state("Pick up the flashlight but leave it switched off."))
+        self.assertIsNone(requested_flashlight_state("Pick up the flashlight, but don't turn it on."))
+        self.assertEqual(requested_flashlight_state("Pick up the flashlight and turn it on."), "on")
+        self.assertEqual(requested_flashlight_state("Switch the flashlight off."), "off")
+        self.assertEqual(requested_flashlight_state("Turn on the handheld torch."), "on")
+
+    def test_explicit_compound_flashlight_request_keeps_activation(self):
+        backend = NeutralSceneBackend()
+        backend.original.plan_goals = lambda messages: {
+            "kind":"action","speech":"I'll pick up the flashlight and turn it on.",
+            "emotion":"cautious","goals":[
+                {"action":"take","target":"flashlight","argument":""},
+                {"action":"use","target":"flashlight","argument":"on"}]}
+        context = {"Eli_room":{"objects":{"flashlight":{"description":"A flashlight","visible":True,"can_take":True}},
+                               "inventory":[],"conditions":{}},
+                   "latest_line":{"speaker":"Operator","line":"Pick up the flashlight and turn it on."},
+                   "recent_dialogue":[],"Eli_confirmed_events":[],"confirmed_code":{"confirmed_code":None}}
+        result = backend.plan_goals([{"role":"system","content":"scene"},
+                                     {"role":"user","content":json.dumps(context)}])
+        self.assertEqual(result["goals"], [
+            {"action":"take","target":"flashlight","argument":""},
+            {"action":"use","target":"flashlight","argument":"on"}])
+
