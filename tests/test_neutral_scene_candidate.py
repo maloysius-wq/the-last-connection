@@ -421,6 +421,8 @@ class NeutralSceneContractTests(unittest.TestCase):
             calls.append(messages)
             context = json.loads(messages[-1]["content"])
             self.assertEqual(context["canonical_aliases"]["light stick"], "flashlight")
+            self.assertEqual(context["operator_request"], request)
+            self.assertEqual(context["grounded_request"], request.replace("light stick", "flashlight"))
             return {"kind":"action","speech":"I'll pick up the light stick and make it shine.",
                     "emotion":"cautious","goals":[
                         {"action":"take","target":"flashlight","argument":""},
@@ -442,3 +444,35 @@ class NeutralSceneContractTests(unittest.TestCase):
             {"action":"take","target":"flashlight","argument":""},
             {"action":"use","target":"flashlight","argument":"on"}])
 
+
+
+    def test_grounded_request_preserves_negation_and_other_objects(self):
+        backend = NeutralSceneBackend()
+        request = "Pick up the handheld torch but don't turn it on, then inspect the scissors."
+        def fake(messages):
+            context = json.loads(messages[-1]["content"])
+            self.assertEqual(context["operator_request"], request)
+            self.assertEqual(context["grounded_request"],
+                             "Pick up the flashlight but don't turn it on, then inspect the scissors.")
+            return {"kind":"clarify","speech":"Where are the scissors?",
+                    "emotion":"cautious","goals":[]}
+        backend.original.plan_goals = fake
+        context = {"Eli_room":{"objects":{"flashlight":{"visible":True,"can_take":True}}},
+                   "latest_line":{"speaker":"Operator","line":request}}
+        result = backend.plan_goals([{"role":"system","content":"scene"},
+                                     {"role":"user","content":json.dumps(context)}])
+        self.assertEqual(result["goals"], [])
+
+    def test_no_alias_for_hidden_flashlight(self):
+        backend = NeutralSceneBackend()
+        def fake(messages):
+            context = json.loads(messages[-1]["content"])
+            self.assertNotIn("grounded_request", context)
+            self.assertNotIn("canonical_aliases", context)
+            return {"kind":"clarify","speech":"Where is it?","emotion":"cautious","goals":[]}
+        backend.original.plan_goals = fake
+        context = {"Eli_room":{"objects":{"flashlight":{"visible":False,"can_take":True}}},
+                   "latest_line":{"speaker":"Operator","line":"Pick up the light stick."}}
+        result = backend.plan_goals([{"role":"system","content":"scene"},
+                                     {"role":"user","content":json.dumps(context)}])
+        self.assertEqual(result["goals"], [])
