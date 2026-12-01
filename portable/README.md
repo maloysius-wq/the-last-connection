@@ -6,19 +6,11 @@ The package includes the Godot game executable, a packaged local Python AI bridg
 and both Vulkan GPU-accelerated and CPU-fallback llama.cpp servers. It **does not bundle an AI model**. On first launch you can reuse an existing GGUF,\nor explicitly download Qwen3 4B Q4_K_M (~2.5 GB) into the game's own models folder.\nNothing is downloaded without your approval. There is no Ollama, LocalForge or system-wide
 Python/Godot installation required to play this Windows build.
 
-## Optional dialogue playtest profile
+## Dialogue implementation
 
-The normal build continues to use the recovered November 23 dialogue planner. A separate, experimental neutral-scene/action-planner profile is available for controlled playtesting; it is **not enabled by default**.
+The neutral-scene/action planner is the default for new installs and existing installations without an explicit dialogue-profile override. No configuration edit is needed. Start a fresh session after updating to avoid carrying old dialogue mistakes into the test. Existing model, CUDA/Vulkan, voice and save settings are unchanged.
 
-To opt in, close the game and add this property to the existing `config.json` beside `TheLastConnection.exe` (preserve the other settings):
-
-```json
-{
-  "dialogue_profile": "neutral_scene_dualpass"
-}
-```
-
-If `config.json` already contains settings, add the property with a comma rather than replacing the file. Restart the game and begin a fresh session for a clean comparison. To return to the normal planner, remove the `dialogue_profile` property or set it back to the default by removing it. This changes only dialogue planning; it does not replace the GGUF, CUDA/Vulkan setup, voice engine, saves, or session files.
+An explicitly selected historical or comparison profile remains available for developer diagnostics only. The active profile is recorded in `logs/runtime-status.json` as `dialogue_profile`. The standard profile is `neutral_scene_dualpass`.
 
 ## Install / play
 

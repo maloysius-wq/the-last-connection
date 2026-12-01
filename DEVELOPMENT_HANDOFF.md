@@ -8,7 +8,13 @@ First-person psychological horror surveillance game. Player communicates with El
 
 ## Current status (read this before historical entries)
 
-### December 1 current release and next action
+### December 1 latest release and default promotion
+
+**Verified published:** PR #69 merged at `0a17321ca7924a491c78e346f0dba7871d04fb36`; main validation 46730572579 and Windows publication 46730572949 both SUCCESS. Latest stable release `portable-0a17321ca7924a491c78e346f0dba7871d04fb36`, ZIP 243324407 bytes SHA256 `a28f9541acfd232d776ecc3221c25ea69087c3be0aaefe224e1288891c3a872e`, checksum asset 106 bytes. On PR #69 exact head cd9e4976, pinned real GGUF run 46728204707 achieved 15/15 exact action plans and usable responses vs baseline 12/15 exact, 11/15 structural. Root cause of creative compound failure was missing visibility metadata at historical serializer boundary; fixed in current profile without modifying archive. Candidate dialogue still had one radio perspective ambiguity; real desktop behavior, foot contact and GPU latency remain unverified.
+
+**User explicitly authorized promoting neutral_scene_dualpass to default.** This branch changes selection only: absent, blank or unknown dialogue_profile selects the neutral-scene backend and matching agent; explicit recognized historical profiles remain diagnostic overrides. No config migration/rewrite, model, prompt, engine validation, voice, GPU or save changes. Existing installations without explicit overrides receive the new default automatically after normal update. Validate branch and exact main Windows publication before claiming available; start fresh session and check runtime-status dialogue_profile. Next development priority is actual player evidence and remaining semantic/latency issues, not more speculative changes. No scheduled/background tasks.
+
+### Earlier December 1 release history (superseded by the status above)
 
 **Published and verified:** PR #68 merged `de6c0c0b74581587176e935b9fd120809d4a6b99`. Main Python/Godot 46689050558 and Windows 46689050566 SUCCESS; latest stable release `portable-de6c0c0b74581587176e935b9fd120809d4a6b99`, ZIP 243307855 bytes SHA256 `a4281c2fa1ed875cdc47e3327de4868a28b18b9bbd325ddd2e71252adf251ac5`, checksum asset 106 bytes. Earlier PR #66 floating rig and #67 first-action chronology both published together in `df4718e3`; latest release includes them. Desktop foot contact remains unverified.
 

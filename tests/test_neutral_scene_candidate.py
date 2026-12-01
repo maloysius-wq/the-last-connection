@@ -359,15 +359,26 @@ class NeutralSceneContractTests(unittest.TestCase):
 
 
 
-    def test_portable_launcher_exposes_opt_in_profile_without_changing_default(self):
+    def test_portable_launcher_defaults_to_neutral_scene_and_respects_explicit_profiles(self):
         from portable.launcher import build_dialogue_backend, dialogue_agent_type
         from ai_bridge.neutral_scene import NeutralSceneBackend as PackagedBackend
         from ai_bridge.neutral_scene import NeutralSceneCandidate as PackagedAgent
         backend = build_dialogue_backend({"dialogue_profile":"neutral_scene_dualpass"})
         self.assertIsInstance(backend, PackagedBackend)
         self.assertIs(dialogue_agent_type(backend), PackagedAgent)
-        default = build_dialogue_backend({})
-        self.assertNotIsInstance(default, PackagedBackend)
+        for config in ({}, {"model_path": "D:/models/eli.gguf"},
+                       {"compact_dialogue": True}, {"dialogue_profile": None},
+                       {"dialogue_profile": ""}, {"dialogue_profile": "unknown"}):
+            with self.subTest(config=config):
+                original = dict(config)
+                default = build_dialogue_backend(config)
+                self.assertIsInstance(default, PackagedBackend)
+                self.assertEqual(default.profile, "neutral_scene_dualpass")
+                self.assertIs(dialogue_agent_type(default), PackagedAgent)
+                self.assertEqual(config, original)
+        legacy = build_dialogue_backend({"dialogue_profile":"nov23_recovery"})
+        self.assertIs(type(legacy), RecoveryBackend)
+        self.assertIs(dialogue_agent_type(legacy), RecoveryAgent)
 
 
 
