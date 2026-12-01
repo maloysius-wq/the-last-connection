@@ -86,7 +86,7 @@ class NeutralSceneBackend(RecoveryBackend):
             "confirmed_code": supplied.get("confirmed_code", ""),
         }
         action_messages = [
-            {"role": "system", "content": GOAL_INSTRUCTIONS + "\n\n" + ACTION_ONLY_CONTRACT},
+            {"role": "system", "content": ACTION_ONLY_CONTRACT},
             {"role": "user", "content": json.dumps(context, ensure_ascii=False, separators=(",", ":"))},
         ]
         self.last_model_calls = 2
