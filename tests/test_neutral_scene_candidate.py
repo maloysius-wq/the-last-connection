@@ -327,3 +327,23 @@ class NeutralSceneContractTests(unittest.TestCase):
             {"action":"take","target":"flashlight","argument":""},
             {"action":"use","target":"flashlight","argument":"on"}])
 
+
+
+    def test_remote_display_correction_must_be_acknowledged_explicitly(self):
+        from tools.neutral_scene_candidate import SCENE_CONTRACT
+        self.assertIn("Right, the display is in your room, not mine.", SCENE_CONTRACT)
+        self.assertIn("Do not start by repeating", SCENE_CONTRACT)
+
+    def test_missing_object_clarification_asks_where_to_look(self):
+        backend = NeutralSceneBackend()
+        backend.original.plan_goals = lambda messages: {
+            "kind":"clarify","speech":"I don't see any scissors in the room.",
+            "emotion":"cautious","goals":[]}
+        context = {"Eli_room":{"objects":{"flashlight":{"description":"A flashlight","visible":True}}},
+                   "latest_line":{"speaker":"Operator","line":"Pick up the scissors."},
+                   "recent_dialogue":[],"Eli_confirmed_events":[],"confirmed_code":{"confirmed_code":None}}
+        result = backend.plan_goals([{"role":"system","content":"scene"},
+                                     {"role":"user","content":json.dumps(context)}])
+        self.assertEqual(result["kind"], "clarify")
+        self.assertIn("Where should I look?", result["speech"])
+
