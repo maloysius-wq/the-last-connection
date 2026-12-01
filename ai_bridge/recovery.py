@@ -155,7 +155,8 @@ class RecoveryAgent(Agent):
             self.store.save(session_id, state)
             self.store.trace(session_id, "goal_decision", {
                 "actions": list(actions), "speech": result.speech, "status": result.status,
-                "validation_issue": issue, "inference_ms": elapsed, "model_calls": 1,
+                "validation_issue": issue, "inference_ms": elapsed,
+                "model_calls": 2 if raw.get("scene_writer") else 1,
                 "profile": self.backend.profile, "source_commit": RECOVERY_COMMIT,
                 "structured_social_appraisal": False,
             })
