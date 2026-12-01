@@ -1,4 +1,4 @@
-"""Isolated two-stage scene-author/action-planner experiment; not a released profile."""
+"""Default scene-author/action planner with engine-validated physical goals."""
 import json
 import re
 
@@ -416,7 +416,7 @@ class NeutralSceneBackend(RecoveryBackend):
 class NeutralSceneCandidate(RecoveryAgent):
     def __init__(self, backend, store, personality_path):
         if backend.exact_context:
-            raise ValueError("Exact historical profile is not an experiment")
+            raise ValueError("Neutral scene cannot use exact historical context")
         super().__init__(backend, store, personality_path)
         self.original = NeutralSceneAgent(
             backend.original, store, personality_path.with_name("eli_grounded.json")
