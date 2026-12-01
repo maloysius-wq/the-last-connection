@@ -61,7 +61,7 @@ class NeutralSceneContractTests(unittest.TestCase):
         action_context = json.loads(calls[1][-1]["content"])
         self.assertEqual(action_context["operator_request"], "Pick up the scissors.")
         self.assertIn("flashlight", action_context["visible_object_catalog"])
-        self.assertIn("NEVER substitute a different visible object", calls[1][0]["content"])
+        self.assertIn("NEVER substitute another available object", calls[1][0]["content"])
 
     def test_conversation_uses_one_call(self):
         backend = NeutralSceneBackend()
