@@ -70,11 +70,11 @@ class NeutralSceneBackend(RecoveryBackend):
             "confirmed_code": supplied.get("confirmed_code", ""),
         }
         action_messages = [
-            {"role": "system", "content": GOAL_INSTRUCTIONS + "\\n\\n" + ACTION_ONLY_CONTRACT},
+            {"role": "system", "content": GOAL_INSTRUCTIONS + "\n\n" + ACTION_ONLY_CONTRACT},
             {"role": "user", "content": json.dumps(context, ensure_ascii=False, separators=(",", ":"))},
         ]
-        action_plan = super().plan_goals(action_messages)
         self.last_model_calls = 2
+        action_plan = super().plan_goals(action_messages)
         self.last_plan_trace["action_planner"] = action_plan
         return action_plan
 \n\nclass NeutralSceneCandidate(RecoveryAgent):

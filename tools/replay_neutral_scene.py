@@ -38,8 +38,12 @@ def main():
     rows = []
     with TemporaryDirectory() as folder:
         store = SessionStore(Path(folder))
-        backend = RecoveryBackend(exact_context=args.profile == "exact")
-        cls = NeutralSceneCandidate if args.profile == "neutral_scene" else RecoveryAgent
+        if args.profile == "neutral_scene_dualpass":
+            backend = NeutralSceneBackend()
+            cls = NeutralSceneCandidate
+        else:
+            backend = RecoveryBackend(exact_context=args.profile == "exact")
+            cls = NeutralSceneCandidate if args.profile == "neutral_scene" else RecoveryAgent
         agent = cls(backend, store, PERSONA)
         for name, history, user, expected in CASES:
             store.save(name, {"history": history, "facts": []})
@@ -52,7 +56,8 @@ def main():
             trace = [json.loads(line) for line in store.trace_path(name).read_text(encoding="utf-8").splitlines()]
             rows.append({"case":name,"input":user,"history":history,"expected_actions":expected,
                          "actual_actions":actual,"scope_pass":scope,"usable_response":usable,"structural_pass":allowed,"decision":asdict(result),
-                         "trace":trace,"elapsed_ms":round((time.monotonic()-started)*1000),\n                         "model_calls":getattr(backend, "last_model_calls", 1)})
+                         "trace":trace,"elapsed_ms":round((time.monotonic()-started)*1000),
+                         "model_calls":getattr(backend, "last_model_calls", 1)})
             print(name, "scope", scope, "usable", usable, flush=True)
     report = {"profile":args.profile,"scope_passed":sum(r["scope_pass"] for r in rows),"structural_passed":sum(r["structural_pass"] for r in rows),
               "total":len(rows),"results":rows,"semantic_review":"Required: role attribution, answer relevance, name recall, uncertainty, no invented observations."}
