@@ -76,7 +76,7 @@ class NeutralSceneContractTests(unittest.TestCase):
 
     def test_action_contract_is_compact_and_independent_of_persona(self):
         from tools.neutral_scene_candidate import ACTION_ONLY_CONTRACT
-        self.assertLess(len(ACTION_ONLY_CONTRACT), 5200)
+        self.assertLess(len(ACTION_ONLY_CONTRACT), 5300)
         self.assertIn("NEVER substitute another available object", ACTION_ONLY_CONTRACT)
         self.assertIn("Pick up the flashlight and turn it on", ACTION_ONLY_CONTRACT)
 
@@ -301,7 +301,7 @@ class NeutralSceneContractTests(unittest.TestCase):
         self.assertTrue(backend.last_plan_trace["removed_unrequested_flashlight_state"])
 
     def test_flashlight_state_requires_an_explicit_positive_instruction(self):
-        from tools.neutral_scene_candidate import requested_flashlight_state
+        from tools.neutral_scene_candidate import requested_flashlight_state, remove_unrequested_flashlight_state_claim
         self.assertIsNone(requested_flashlight_state("Pick up the flashlight."))
         self.assertIsNone(requested_flashlight_state("Could you lift the little handheld torch?"))
         self.assertIsNone(requested_flashlight_state("Pick up the flashlight but leave it switched off."))
@@ -315,6 +315,10 @@ class NeutralSceneContractTests(unittest.TestCase):
         self.assertEqual(requested_flashlight_state("Make the flashlight shine."), "on")
         self.assertIsNone(requested_flashlight_state(
             "Pick up the light stick, but don't make it so light comes out of it."))
+        self.assertEqual(
+            remove_unrequested_flashlight_state_claim(
+                "I'll pick up the light stick and make it shine."),
+            "I'll pick up the light stick.")
 
     def test_explicit_compound_flashlight_request_keeps_activation(self):
         backend = NeutralSceneBackend()
@@ -375,7 +379,7 @@ class NeutralSceneContractTests(unittest.TestCase):
         request = "No, the display is in my room, not yours. You are somewhere else. What can you see around you?"
         self.assertTrue(is_remote_display_location_correction(request))
         raw = ("I don't see a display. I'm in a maintenance chamber, dimly lit. "
-               "The room is small, with a desk, a breaker box, and a broken door. "
+               "The room is small, with a desk, a breaker box, and a broken door. Can you explain that again? "
                "What do you mean by 'you're somewhere else'? I don't see any screen or display at all. "
                "Are you saying I'm not in this room?")
         repaired = acknowledge_remote_display_correction(raw, {

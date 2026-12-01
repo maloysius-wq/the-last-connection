@@ -158,12 +158,12 @@ def acknowledge_remote_display_correction(speech, room=None):
     door = objects.get("exit_door", {})
     door_description = str(door.get("description", "")).lower()
     if door.get("visible") is True and "locked" in door_description and "broken" not in door_description:
-        body = re.sub(r"\\b(?:broken|damaged|shattered)\\s+door\\b",
+        body = re.sub(r"\b(?:broken|damaged|shattered)\s+door\b",
                       "locked door", body, flags=re.I)
     body = re.sub(
-        r"\\b(?:can|could|would)\\s+you\\s+(?:please\\s+)?(?:explain|clarify)\\s+(?:that|it)(?:\\s+again)?\\??",
+        r"\b(?:can|could|would)\s+you\s+(?:please\s+)?(?:explain|clarify)\s+(?:that|it)(?:\s+again)?\??",
         "", body, flags=re.I)
-    body = re.sub(r"\\s{2,}", " ", body).strip(" ,;")
+    body = re.sub(r"\s{2,}", " ", body).strip(" ,;")
     if already_acknowledged:
         return body
     acknowledgement = "Right, I understand. The display is in your room, not mine."
