@@ -73,3 +73,9 @@ class NeutralSceneContractTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(backend.last_model_calls, 1)
         self.assertEqual(result["speech"], "I'm Eli.")
+
+    def test_action_contract_is_compact_and_independent_of_persona(self):
+        from tools.neutral_scene_candidate import ACTION_ONLY_CONTRACT
+        self.assertLess(len(ACTION_ONLY_CONTRACT), 5000)
+        self.assertIn("NEVER substitute another available object", ACTION_ONLY_CONTRACT)
+        self.assertIn("Pick up the flashlight and turn it on", ACTION_ONLY_CONTRACT)

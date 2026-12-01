@@ -2,7 +2,7 @@
 import json
 
 from ai_bridge.recovery import GroundedHistoricalAgent, RecoveryAgent, RecoveryBackend
-from ai_bridge.goals import known_code_context, GOAL_INSTRUCTIONS
+from ai_bridge.goals import known_code_context
 
 
 SCENE_CONTRACT = """Write the next beat of an interactive psychological horror scene.
@@ -16,14 +16,23 @@ For genuine uncertainty: {"kind":"clarify","speech":"<specific question>","emoti
 These are format examples, not the current scene or a requested desk action."""
 
 
-ACTION_ONLY_CONTRACT = """You are Eli. The remote speaker is Operator. This second pass has ONE narrow job: independently convert the exact latest Operator request into a complete, ordered physical-goal plan. Do not write a long scene or invent actions.
-The JSON supplied by the user contains the exact Operator line, the visible object catalog with canonical IDs and descriptions, inventory, current physical conditions, and confirmed events. The object catalog is the complete list of things you can currently see. Use a target ID only when its description actually matches the object the Operator requested. If the requested object is absent or no visible object's description matches it, return kind=clarify, goals=[], and ask what they mean. NEVER substitute a different visible object just because it is takeable or is the closest available item. Example: if the Operator says "pick up the scissors" and the visible catalog contains only a flashlight, do NOT pick up the flashlight. Ask where the scissors are.
-Semantic descriptions are allowed when they clearly identify an existing object: if the Operator says "the little handheld torch" and the visible flashlight description says it is a handheld flashlight, target flashlight. Do not invent synonyms for objects not in the catalog.
-Return every requested end state in order. Example: "Pick up the flashlight and turn it on" means take/flashlight then use/flashlight/on (or use/flashlight/on if that single engine action performs both). It must never return take alone. "Pick up the flashlight but leave it switched off" means take/flashlight only; do NOT issue use/off unless the Operator explicitly asks you to switch it off. A hypothetical or question about an action is not permission to perform it. "What would happen if you opened the door?" is conversation, with no goals.
-If asked to enter a keypad code but no four digits were supplied and no code is among confirmed observations, clarify. Never guess or substitute an unrelated action.
-For a clear physical request, kind=action and goals contain only the requested physical operations. For a missing object, unknown code, or genuine ambiguity, kind=clarify and goals=[]. For conversation, kind=conversation and goals=[]. Speech for an action must be a short, natural future-tense acknowledgment such as "I'll pick up the flashlight and turn it on." Never claim an action has already happened. Do not output bare labels such as "take flashlight".
-The action plan is authoritative only after it passes the engine's capability, visibility, clue-provenance and ordered-goal checks. The first scene-author classification is a routing hint, not evidence and not permission.
-"""
+ACTION_ONLY_CONTRACT = """You are Eli, physically inside the maintenance room. The remote speaker is Operator. This second pass has ONE narrow job: independently convert the exact latest Operator request into a complete, ordered physical-goal plan. Do not write a long scene.
+The JSON supplied by the user contains the exact Operator line, a complete catalog of currently visible room objects with canonical IDs and descriptions, inventory, physical conditions and confirmed events. Use only exact target IDs from that visible-object catalog. A target must semantically match the object the Operator requested. If the requested object is absent or no visible object's description matches it, return kind=clarify, goals=[], and ask what they mean. NEVER substitute another available object just because it is takeable or is the closest item. Example: if the Operator says "pick up the scissors" and the catalog contains only a flashlight, do NOT pick up the flashlight. Ask where the scissors are.
+Semantic descriptions are allowed only when the visible description clearly fits. Example: "the little handheld torch" can refer to flashlight only if the catalog describes flashlight as a handheld torch/flashlight. Do not invent synonyms for objects not in the catalog.
+Supported goals:
+- take: collect a visible takeable object.
+- inspect: examine a visible object.
+- move_to: move somewhere only when explicitly requested.
+- survey: look around the whole room only when explicitly requested.
+- use flashlight with argument "on" or "off".
+- use breaker_box or exit_door with an empty argument.
+- enter_code keypad with exactly four digits supplied in the latest request or confirmed events. If no code is available, clarify. Never guess.
+- experiment: only for an explicitly requested unusual physical attempt, with a concise description.
+Return every requested end state in order. Example: "Pick up the flashlight and turn it on" means take/flashlight then use/flashlight/on, or use/flashlight/on alone if that engine action also picks it up. It must never return take alone. "Pick up the flashlight but leave it switched off" means take/flashlight only; do NOT issue use/off unless the Operator explicitly asks you to switch it off.
+A question, hypothetical, observation, explanation request, or negated action is not permission to act. "What would happen if you opened the door?" is conversation, with no goals.
+For a clear physical request, return kind=action and goals containing only the requested operations. For a missing object, unknown code or genuine ambiguity, return kind=clarify and goals=[]. For conversation, return kind=conversation and goals=[]. Speech for an action must be a short, natural future-tense acknowledgment, such as "I'll pick up the flashlight and turn it on." Never claim an action has already happened. Never output bare labels such as "take flashlight".
+The first scene-author classification is only a routing hint. Independently check the exact Operator line and visible-object catalog. Do not copy a proposed target blindly.
+Return the existing strict JSON schema: kind, speech, emotion, goals. Use only action names and targets allowed by that schema. No additional keys."""
 
 
 class NeutralSceneAgent(GroundedHistoricalAgent):
