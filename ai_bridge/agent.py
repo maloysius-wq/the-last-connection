@@ -2370,7 +2370,7 @@ class Agent:
                 "survey": r"\b(?:look|scan|survey|check|see|room)\b",
                 "experiment": r"\b(?:try|attempt|test|do|give)\b",
                 "inspect": r"\b(?:look|inspect|examine|read|check)\b",
-                "take": r"\b(?:grab|pick|take|collect)\b",
+                "take": r"\b(?:grab|pick|take|lift|collect)\b",
                 "move_to": r"\b(?:go|walk|head|move|approach)\b",
                 "use": r"\b(?:use|switch|flip|turn|open|try|activate)\b",
                 "enter_code": r"\b(?:enter|type|key|try|punch)\b",
@@ -2387,14 +2387,14 @@ class Agent:
         if re.search(
                 r"\b(?:and\s+(?:then\s+)?|then\s+|after\s+that\s+)"
                 r"(?:i['’]ll\s+|i\s+will\s+)?"
-                r"(?:grab|pick|take|turn|switch|flip|open|unlock|"
+                r"(?:grab|pick|take|lift|turn|switch|flip|open|unlock|"
                 r"look\s+around|inspect|walk|go|move|read|scan|use)\b",
                 speech, re.I):
             return ""
         # The line must describe the action that will actually be attempted,
         # not simply promise an unrelated operation or say "Okay, what next".
         cues = {
-            "take": r"\b(?:pick|grab|take|collect|retrieve)\b",
+            "take": r"\b(?:pick|grab|take|lift|collect|retrieve)\b",
             "move_to": r"\b(?:go|walk|head|move|approach|step)\b",
             "inspect": r"\b(?:look|inspect|examine|read|check|study)\b",
             "survey": r"\b(?:look|scan|survey|check|see)\b",

@@ -21,7 +21,7 @@ These are the output requirements, not words to repeat aloud."""
 
 
 ACTION_ONLY_CONTRACT = """You are Eli, physically inside the maintenance room. The remote speaker is Operator. This second pass has ONE narrow job: independently convert the exact latest Operator request into a complete, ordered physical-goal plan. Do not write a long scene.
-The JSON supplied by the user contains the exact Operator line, a complete catalog of currently visible room objects with canonical IDs and descriptions, inventory, physical conditions and confirmed events. Use only exact target IDs from that visible-object catalog. A target must semantically match the object the Operator requested. If the requested object is absent or no visible object's description matches it, return kind=clarify, goals=[], and ask what they mean. NEVER substitute another available object just because it is takeable or is the closest item. Example: if the Operator says "pick up the scissors" and the catalog contains only a flashlight, do NOT pick up the flashlight. Ask where the scissors are.
+The JSON supplied by the user contains the exact Operator line, a complete catalog of currently visible room objects with canonical IDs and descriptions, inventory, physical conditions, confirmed events, and the scene author voice/emotion hint. Use the voice/emotion hint only to preserve Eli character and emotional continuity; it is NOT permission and is NOT evidence for choosing actions. Ignore all scene-author goal/target guesses and independently inspect the exact request and catalog. Use only exact target IDs from the visible-object catalog. A target must semantically match the object the Operator requested. If the requested object is absent or no visible object's description matches it, return kind=clarify, goals=[], and ask what they mean. NEVER substitute another available object just because it is takeable or is the closest item. Example: if the Operator says "pick up the scissors" and the catalog contains only a flashlight, do NOT pick up the flashlight. Ask where the scissors are.
 Semantic descriptions are allowed only when the visible description clearly fits. "Torch", "hand torch", and "handheld torch" are common synonyms for flashlight. If the request says "little handheld torch" and the visible catalog contains one takeable flashlight, target that flashlight ID even if its description simply says "metal flashlight". Do not invent synonyms for objects not in the catalog.
 Supported goals:
 - take: collect a visible takeable object.
@@ -93,6 +93,8 @@ class NeutralSceneBackend(RecoveryBackend):
             "physical_conditions": room.get("conditions", {}),
             "confirmed_events": supplied.get("Eli_confirmed_events", []),
             "confirmed_code": supplied.get("confirmed_code", ""),
+            "scene_author_voice": str(scene.get("speech", ""))[:260],
+            "scene_author_emotion": scene.get("emotion", "cautious"),
         }
         catalog = context["visible_object_catalog"]
         if (re.search(r"\b(?:handheld\s+)?torch\b|\bhand\s+torch\b", request_text, re.I)
@@ -124,6 +126,9 @@ class NeutralSceneBackend(RecoveryBackend):
         # Repair only information unambiguous from the current request or
         # confirmed engine clue; never invent an action target or code.
         if isinstance(action_plan, dict) and action_plan.get("kind") == "action":
+            scene_emotion = scene.get("emotion")
+            if scene_emotion in ("afraid", "cautious", "curious", "calm"):
+                action_plan["emotion"] = scene_emotion
             goals = action_plan.get("goals")
             if not isinstance(goals, list) or not goals:
                 action_plan = {"kind": "clarify",

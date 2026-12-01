@@ -137,3 +137,31 @@ class NeutralSceneContractTests(unittest.TestCase):
                                      {"role":"user","content":json.dumps(context)}])
         self.assertEqual(result["kind"], "clarify")
         self.assertTrue(result["speech"].strip())
+
+    def test_action_acknowledgment_accepts_lift_synonym(self):
+        from ai_bridge.agent import Agent
+        verified = ({"action":"take","target":"flashlight","argument":""},)
+        speech = "I'll lift the flashlight from the desk."
+        self.assertEqual(Agent._safe_live_action_acknowledgment(speech, verified), speech)
+
+    def test_scene_author_emotion_is_preserved_for_action_reply(self):
+        backend = NeutralSceneBackend()
+        calls = []
+        def fake(messages):
+            calls.append(messages)
+            if len(calls) == 1:
+                return {"kind":"action","speech":"I'm uneasy, but I'll pick it up.",
+                        "emotion":"afraid","goals":[{"action":"take","target":"flashlight","argument":""}]}
+            context = json.loads(messages[-1]["content"])
+            self.assertEqual(context["scene_author_emotion"], "afraid")
+            self.assertIn("I'm uneasy", context["scene_author_voice"])
+            return {"kind":"action","speech":"I'll pick up the flashlight.",
+                    "emotion":"calm","goals":[{"action":"take","target":"flashlight","argument":""}]}
+        backend.original.plan_goals = fake
+        context = {"Eli_room":{"objects":{"flashlight":{"description":"A metal flashlight","can_take":True}},
+                               "inventory":[],"conditions":{}},
+                   "latest_line":{"speaker":"Operator","line":"Pick up the flashlight."},
+                   "Eli_confirmed_events":[],"confirmed_code":{"confirmed_code":None}}
+        result = backend.plan_goals([{"role":"system","content":"scene"},
+                                     {"role":"user","content":json.dumps(context)}])
+        self.assertEqual(result["emotion"], "afraid")
