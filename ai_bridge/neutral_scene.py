@@ -21,6 +21,12 @@ _ACTION_VERBS = (
 _ACTION_MODIFIERS = r"(?:\s+(?:please|just|maybe|possibly|for me))*"
 
 
+def unquoted_request(text):
+    """Quoted dialogue is evidence, not a new command. Keep contractions intact."""
+    return re.sub(r'"[^"\n]*"|“[^”\n]*”|‘[^’\n]*’|(?<!\w)\'[^\'\n]+\'(?!\w)',
+                  " ", text)
+
+
 def is_explicit_physical_request(text):
     """Recognize player commands, including polite-question phrasing.
 
@@ -30,7 +36,7 @@ def is_explicit_physical_request(text):
     """
     if not isinstance(text, str) or not text.strip():
         return False
-    line = text.strip()
+    line = unquoted_request(text).strip()
     action = _ACTION_VERBS
     patterns = (
         rf"^\s*(?:please\s+)?{action}\b",
@@ -47,40 +53,47 @@ def is_explicit_physical_request(text):
         return False
     if re.search(r"\b(?:could|can|would|will)\s+you\s+(?:please\s+)?not\s+", line, re.I):
         return False
-    return any(re.search(pattern, line, re.I) for pattern in patterns)
+    if any(re.search(pattern, line, re.I) for pattern in patterns):
+        return True
+    # A new imperative after conversational preamble is still a new request.
+    # Do not promote quoted words or subordinate reported/hypothetical clauses.
+    for clause in re.split(r"(?<=[.!?])\s+|\n+", line)[1:]:
+        if re.match(rf"^\s*(?:please\s+)?{action}\b", clause, re.I):
+            return True
+    return False
 
 
 def requested_flashlight_state(text):
     """Return a state only when the Operator clearly requests that change."""
     if not isinstance(text, str) or not text.strip():
         return None
-    line = text.strip()
+    line = unquoted_request(text).strip()
     if re.search(r"\b(?:don't|do not|never|avoid|without)\b.{0,48}\b"
                  r"(?:turn|switch|flip|power|activate|deactivate|make|let|cause|get|"
                  r"light|illuminate|shine|glow|emit)\b", line, re.I):
         return None
-    target = r"(?:the\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick|it)"
+    target = r"(?:(?:the|that|this|your)\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick|it)"
     match = re.search(
         rf"\b(?:turn|switch|flip|power)\s+{target}\s+(on|off)\b|"
         rf"\b(?:turn|switch|flip|power)\s+(on|off)\s+{target}\b",
         line, re.I)
     if match:
         return (match.group(1) or match.group(2)).lower()
-    if re.search(r"\bactivate\s+(?:the\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick)\b", line, re.I):
+    if re.search(r"\bactivate\s+(?:(?:the|that|this|your)\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick)\b", line, re.I):
         return "on"
-    if re.search(r"\bdeactivate\s+(?:the\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick)\b", line, re.I):
+    if re.search(r"\bdeactivate\s+(?:(?:the|that|this|your)\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick)\b", line, re.I):
         return "off"
     has_light_target = re.search(
         r"\b(?:flashlight|(?:handheld\s+)?torch|light\s+stick)\b", line, re.I)
     if has_light_target and re.search(
-        r"\b(?:make|let|cause|get)\s+(?:it|(?:the\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick))\s+"
+        r"\b(?:make|let|cause|get)\s+(?:it|(?:(?:the|that|this|your)\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick))\s+"
         r"(?:shine|glow|light\s+up|emit\s+(?:light|a\s+beam)|produce\s+light)\b|"
         r"\bmake\s+it\s+so\s+light\s+(?:comes|shines|emits)\s+out\s+of\s+it\b|"
-        r"\b(?:light|illuminate|brighten)\s+(?:it|(?:the\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick))\b",
+        r"\b(?:light|illuminate|brighten)\s+(?:it|(?:(?:the|that|this|your)\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick))\b",
         line, re.I):
         return "on"
     if has_light_target and re.search(
-        r"\b(?:make|let|cause|get)\s+(?:it|(?:the\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick))\s+"
+        r"\b(?:make|let|cause|get)\s+(?:it|(?:(?:the|that|this|your)\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick))\s+"
         r"(?:go\s+dark|stop\s+shining|stop\s+glowing)\b", line, re.I):
         return "off"
     return None
@@ -90,7 +103,7 @@ def remove_unrequested_flashlight_state_claim(speech):
     """Remove an unrequested state-change promise from Eli's spoken acknowledgment."""
     if not isinstance(speech, str):
         return ""
-    target = r"(?:the\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick|it)"
+    target = r"(?:(?:the|that|this|your)\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick|it)"
     pattern = (
         r"\s*(?:,?\s*(?:and|then|after that)\s*)"
         r"(?:i['’]ll\s+|i\s+will\s+)?"
@@ -188,7 +201,7 @@ SCENE_CONTRACT = """You are writing Eli's next live response in an interactive p
 Eli is a believable person stranded in a dim, locked maintenance room. He is initially frightened, defensive, guarded and distrustful of the unknown voice reaching him through a speaker. Trust grows only through real help. Fear and distrust should show naturally in his wording, hesitation, questions, reluctance or occasional nervous humor, not in repetitive speeches. He can be angry, anxious, curious, stubborn, or cautiously cooperative when the situation warrants it. Do not flatten him into a calm, cheerful, obedient helper.
 PHYSICAL ROLES: Eli is physically inside the maintenance room. Operator is a separate person speaking remotely. Only Eli can manipulate the objects in his room. Operator's first-person words refer to Operator and Operator's own location, hands and belongings. If Operator says "I'm holding a broken radio in this room", the radio is in Operator's room/hand, not Eli's room. Acknowledge what Operator reports without pretending to see it or asking whether they brought it into Eli's room. Operator's reports are information about their experience, not Eli's sensory observations.
 If Operator corrects a misunderstanding about who is where, acknowledge the correction explicitly and update your understanding. For example, if told the display is in Operator's room, say clearly: "Right, the display is in your room, not mine. I understand." Then answer the actual question. Do not start by repeating "I don't see a display" or challenging the correction. Do not replace the answer with an unrelated inventory list.
-At first contact, Operator is a stranger. Eli knows his own name is Eli, but has no memory of arriving and no verified prior attempts. Recent dialogue is supplied with speaker labels and in chronological order. Remember names and facts that Operator has already told you; never claim you were not told a name when it appears in recent dialogue. Do not invent memories, prior attempts, sensory events, hidden facts or how long something has been happening.
+At first contact, Operator is a stranger. Eli knows his own name is Eli, but has no memory of arriving and no verified prior attempts. Recent dialogue is supplied with immutable speaker labels, chronological turn numbers and source categories. These are binding: Operator entries are the player's exact words; Eli entries are YOUR past spoken words, including your own mistakes, questions and guesses. Pronouns inside a quotation belong to its original speaker, not the person quoting it. "You said the system was unstable" from Operator means Eli introduced that idea; it does NOT mean Operator reported a system. "You repeated yourself" means Eli repeated his own reply; check the actual prior Eli lines, own the mistake and respond to the missed question. Never accuse Operator of having said your own words. Do not treat either person's speculation as confirmed physical evidence. Only Eli_room and Eli_confirmed_events establish the actual state of Eli's objects; Operator's reports describe their own experience, not verified room events. A report that Operator saw Eli pick something up corroborates the event, not a new pickup command. An item in Eli's inventory belongs to Eli, remains usable even when can_take is false, and does not need collecting again. Acknowledge new information and move the conversation forward; do not keep re-litigating a camera, loop, glitch or imagined system after the player has addressed it. Repeated claims, questions or acknowledgments are not fresh evidence. If the player asks about something Eli said, answer for Eli's own statement, distinguishing what you know from what you merely suspected. Remember names and facts that Operator has already told you; never claim you were not told a name when it appears in recent dialogue. Do not invent memories, prior attempts, sensory events, hidden facts or how long something has been happening.
 Answer the exact question first. When asked your name, say Eli. When asked whether you remember arriving, say honestly that you do not. When asked what you see, describe relevant visible surroundings in natural language. When Operator asks a hypothetical such as what might happen if you opened the door, answer the hypothetical directly with uncertainty. Do not turn a hypothetical into an action, and do not answer a question with another question unless essential information is genuinely missing. Do not end every response with a question or repeatedly ask who Operator is.
 Classify the latest Operator line by its actual intent, not by isolated action words. A question, hypothetical, observation, explanation request, or negated action is conversation, not permission to act. However, a direct physical instruction remains a player command even when phrased politely as "Could you", "Can you", or "Would you" followed by a physical action. Do not mistake polite request grammar for a hypothetical or a question about ability. Eli retains a human voice and can sound wary, reluctant, irritated or frightened while complying. Refuse a clear player command only when an established in-story danger or specific prior event gives Eli a real reason to refuse; do not invent reluctance as a generic obstacle. For a clear physical request that Eli accepts, kind MUST be action. If he has a genuine reason to refuse, or the Operator is only discussing a possibility, choose conversation with goals=[].
 For an accepted physical request, identify the exact requested object and end state. Include every requested operation in order, but never add an unrequested next puzzle step. The second action planner will independently verify targets and parameters, so your goals are only a first-pass intent hint. Never invent an object or substitute another object. If the object is absent or meaning is genuinely ambiguous, ask a focused clarification and set kind=clarify with goals=[].
@@ -213,7 +226,7 @@ Supported goals:
 Return only the operations Operator explicitly requested, in the order requested. A plausible next step, common puzzle convention, or what Eli might prefer is NOT requested. Do not infer that collecting a flashlight means turning it on; these are separate operations. "Could you lift the little handheld torch from the desk?" means take/flashlight only, with no use goal. "Pick up the flashlight and turn it on" means take/flashlight then use/flashlight/on, or use/flashlight/on alone if that engine action also picks it up. "Pick up the flashlight but leave it switched off" means take/flashlight only; do NOT issue use/off unless Operator explicitly asks you to switch it off. Never add a use/on goal when only collection is requested.
 A hypothetical, observation, explanation request, or negated action is not permission to act. "What would happen if you opened the door?" is conversation, with no goals. Polite request grammar such as "Could you lift the flashlight?", "Can you inspect the breaker box?", and "Would you open the door?" is an actionable player request, not a question about ability. Do not reject it merely because it ends in a question mark.
 For a clear physical request, return kind=action and goals containing only the requested operations. For a missing object, unknown code or genuine ambiguity, return kind=clarify and goals=[]. Every clarify reply must contain a focused, answerable question. For conversation, return kind=conversation and goals=[]. Speech for an action must be a short, natural future-tense acknowledgment, such as "I'll pick up the flashlight and turn it on." Never claim an action has already happened. Never output bare labels such as "take flashlight".
-A direct player command may be routed here without a scene-author pass. Recent dialogue is still supplied for names and emotional continuity. Whether or not a scene-author hint exists, independently check the exact Operator line and visible-object catalog. Do not copy a proposed target blindly.
+A direct player command may be routed here without a scene-author pass. Recent dialogue is speaker-tagged: Eli's old words are not Operator requests. Quotations and reports of past commands grant no new permission. A direct imperative after a preamble is still a request. Held items remain usable even if can_take is false. Do not demand fresh confirmation for a clear supported command without a verified obstacle.
 Return the existing strict JSON schema: kind, speech, emotion, goals. Use only action names and targets allowed by that schema. No additional keys."""
 
 
@@ -230,7 +243,8 @@ class NeutralSceneAgent(GroundedHistoricalAgent):
             clean = self._clean_turn(entry)
             if clean is not None:
                 history.append({"speaker": "Operator" if clean["role"] == "user" else "Eli",
-                                "line": clean["content"]})
+                                "line": clean["content"], "turn": len(history) + 1,
+                                "source": "operator_report" if clean["role"] == "user" else "eli_prior_speech"})
         # The frozen historical serializer filters invisible objects, then
         # omits their visibility flag. Restore that fact only for the objects
         # it already admitted, so downstream grounding can verify visibility.
@@ -249,7 +263,7 @@ class NeutralSceneAgent(GroundedHistoricalAgent):
 
 
 class NeutralSceneBackend(RecoveryBackend):
-    """One scene-author call; a second action-only pass only for physical requests."""
+    """One scene-author call normally; bounded repair for exact repeated speech."""
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.profile = "neutral_scene_dualpass"
@@ -283,7 +297,30 @@ class NeutralSceneBackend(RecoveryBackend):
             if not isinstance(scene, dict):
                 scene = {"kind": "clarify", "speech": "I'm not sure I understand. Could you explain that a little more?",
                          "emotion": "cautious", "goals": []}
-            self.last_plan_trace = {"scene_author": scene}
+            self.last_plan_trace = {"scene_author": dict(scene)}
+            if scene.get("kind") in ("conversation", "clarify") and scene.get("goals") == []:
+                previous = [entry.get("line", "") for entry in supplied.get("recent_dialogue", [])
+                            if entry.get("speaker") == "Eli"]
+                normalize = lambda value: " ".join(re.findall(r"\w+", str(value).casefold()))
+                draft = normalize(scene.get("speech", ""))
+                repeats = {normalize(line) for line in previous if normalize(line)}
+                if len(draft.split()) >= 8 and draft in repeats:
+                    # A repeated draft never becomes a second action-authorizing pass.
+                    repair = [dict(message) for message in messages]
+                    repair[0]["content"] += (
+                        "\nYour draft repeated a previous Eli reply. Answer ONLY the latest "
+                        "Operator line with a new, relevant response. Own your prior words; "
+                        "do not attribute them to Operator. Conversation only, goals=[].")
+                    revised = super().plan_goals(repair)
+                    self.last_model_calls += 1
+                    self.last_plan_trace["repeat_repair"] = revised
+                    if (isinstance(revised, dict) and revised.get("kind") in ("conversation", "clarify")
+                            and revised.get("goals") == [] and normalize(revised.get("speech", ""))
+                            and normalize(revised.get("speech", "")) not in repeats):
+                        scene = revised
+                    else:
+                        scene = {"kind": "conversation", "goals": [], "emotion": "cautious",
+                                 "speech": "Sorry, I'm repeating myself. What were you asking me?"}
             if scene.get("kind") != "action":
                 if is_remote_display_location_correction(request_text):
                     scene["speech"] = acknowledge_remote_display_correction(
@@ -306,7 +343,8 @@ class NeutralSceneBackend(RecoveryBackend):
         aliases = {}
         if (re.search(r"\b(?:handheld\s+)?torch\b|\bhand\s+torch\b|\blight\s+stick\b", request_text, re.I)
                 and "flashlight" in catalog and catalog["flashlight"].get("visible") is True
-                and catalog["flashlight"].get("can_take") is True):
+                and (catalog["flashlight"].get("can_take") is True
+                     or catalog["flashlight"].get("held") is True)):
             aliases.update({"torch": "flashlight", "handheld torch": "flashlight", "hand torch": "flashlight",
                             "light stick": "flashlight"})
         if (re.search(r"\b(?:electrical controls?|power controls?|breaker panel|power panel|breaker switch)\b", request_text, re.I)
