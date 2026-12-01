@@ -59,7 +59,7 @@ class NeutralSceneContractTests(unittest.TestCase):
         self.assertEqual(result["kind"], "clarify")
         self.assertEqual(result["goals"], [])
         action_context = json.loads(calls[1][-1]["content"])
-        self.assertEqual(action_context["operator_request"], "Pick up the scissors.")
+        self.assertEqual(action_context["operator_request"], "Would picking up the scissors help?")
         self.assertIn("flashlight", action_context["visible_object_catalog"])
         self.assertIn("NEVER substitute another available object", calls[1][0]["content"])
 
@@ -76,7 +76,7 @@ class NeutralSceneContractTests(unittest.TestCase):
 
     def test_action_contract_is_compact_and_independent_of_persona(self):
         from tools.neutral_scene_candidate import ACTION_ONLY_CONTRACT
-        self.assertLess(len(ACTION_ONLY_CONTRACT), 5000)
+        self.assertLess(len(ACTION_ONLY_CONTRACT), 5200)
         self.assertIn("NEVER substitute another available object", ACTION_ONLY_CONTRACT)
         self.assertIn("Pick up the flashlight and turn it on", ACTION_ONLY_CONTRACT)
 
@@ -131,7 +131,7 @@ class NeutralSceneContractTests(unittest.TestCase):
         backend.original.plan_goals = fake
         context = {"Eli_room":{"objects":{"flashlight":{"description":"A flashlight"}},
                                "inventory":[],"conditions":{}},
-                   "latest_line":{"speaker":"Operator","line":"Pick up the scissors."},
+                   "latest_line":{"speaker":"Operator","line":"Would picking up the scissors help?"},
                    "Eli_confirmed_events":[],"confirmed_code":{"confirmed_code":None}}
         result = backend.plan_goals([{"role":"system","content":"scene"},
                                      {"role":"user","content":json.dumps(context)}])

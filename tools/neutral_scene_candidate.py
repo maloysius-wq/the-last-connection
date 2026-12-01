@@ -172,7 +172,7 @@ class NeutralSceneBackend(RecoveryBackend):
         if explicit_request:
             # A direct command does not need a preliminary dialogue vote.
             # The action planner itself writes Eli's brief in-character line.
-            scene = {"kind": "action", "speech": "", "emotion": None, "goals": []}
+            scene = {"kind": "skipped_explicit_player_command", "speech": "", "emotion": None, "goals": []}
             self.last_plan_trace = {
                 "scene_author_skipped": "explicit_player_action_request",
                 "routing": "single_pass_action_planner",
