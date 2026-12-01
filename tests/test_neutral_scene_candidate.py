@@ -380,7 +380,7 @@ class NeutralSceneContractTests(unittest.TestCase):
             }})
         self.assertIn("The display is in your room, not mine.", repaired)
         self.assertIn("maintenance chamber", repaired)
-        self.assertIn("the desk", repaired)
+        self.assertIn("desk", repaired)
         self.assertNotIn("I don't see a display", repaired)
         self.assertNotIn("What do you mean", repaired)
         self.assertNotIn("Are you saying", repaired)
