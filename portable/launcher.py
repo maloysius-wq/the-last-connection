@@ -118,12 +118,14 @@ def _ready(url: str) -> bool:
 
 
 def build_dialogue_backend(config: dict) -> LlamaCppBackend:
-    """Use the recovered November 23 planner with firsthand knowledge by default.
+    """Use the neutral-scene planner by default for new and existing installs.
 
     Older profiles remain explicitly selectable for controlled local comparison.
     """
     profile = config.get("dialogue_profile")
-    if profile == "neutral_scene_dualpass":
+    if profile not in ("isolated_scene", "separated_dialogue", "quality_baseline",
+                       "nov23_recovery", "nov23_exact", "experimental"):
+        # Missing, blank, or unrecognized profile: use the current implementation.
         return NeutralSceneBackend()
     if profile == "isolated_scene":
         return IsolatedSceneBackend()
@@ -446,7 +448,7 @@ def main() -> int:
         # llama.cpp's own load-time warmup does not necessarily exercise
         # the chat endpoint. Generate a tiny discarded completion first.
         loading_notice("Warming up dialogue and prompt cache...")
-        # Quality first: use the pre-compression request path by default.
+        # Use the current dialogue implementation unless explicitly overridden.
         backend = build_dialogue_backend(config)
         experimental_dialogue = config.get("dialogue_profile") == "experimental"
         dialogue_profile = (backend.profile if isinstance(backend, RecoveryBackend) else
