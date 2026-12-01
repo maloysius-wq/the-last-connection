@@ -8,7 +8,7 @@ import json
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib import request
+from urllib import request, error
 from ai_bridge.agent import SessionStore
 from ai_bridge.neutral_scene import NeutralSceneBackend, NeutralSceneCandidate
 from tools.replay_opening_perspective import CASES, WORLD, ROOT
@@ -24,8 +24,11 @@ def complete(messages, seed):
     req = request.Request("http://127.0.0.1:8877/v1/chat/completions",
                           json.dumps(payload).encode(), {"Content-Type":"application/json"})
     started = time.monotonic()
-    with request.urlopen(req, timeout=300) as response:
-        raw = json.load(response)
+    try:
+        with request.urlopen(req, timeout=300) as response:
+            raw = json.load(response)
+    except error.HTTPError as exc:
+        raise RuntimeError(f"HTTP {exc.code}: {exc.read(2000).decode(errors='replace')}") from exc
     return {"speech":raw["choices"][0]["message"]["content"].strip(),
             "elapsed_ms":round((time.monotonic()-started)*1000),
             "usage":raw.get("usage",{}), "finish_reason":raw["choices"][0].get("finish_reason")}
@@ -37,7 +40,12 @@ def run(model, output, seed):
         for case, history, latest, criterion in CASES:
             context = json.loads(agent.original._messages({"history":history,"facts":[]}, latest, goal=True, world=WORLD)[-1]["content"])
             observed = "\nObserved room (engine evidence): " + json.dumps(context["Eli_room"],separators=(",",":"))
-            turns = history + [{"role":"user","content":latest}]
+            # Strict alternating chat templates require an initial user turn.
+            # Supply a neutral prior prompt for the assistant-only fixture;
+            # preserve Eli\'s original words and the exact latest question.
+            prefix = ([{"role":"user","content":"What do you think about the lights?"}]
+                      if history and history[0]["role"] == "assistant" else [])
+            turns = prefix + history + [{"role":"user","content":latest}]
             neutral = complete([{"role":"system","content":BASE+"\n"+NEUTRAL+observed}]+turns, seed)
             emotional = complete([{"role":"system","content":BASE+"\n"+EMOTIONAL+observed}]+turns, seed)
             # The editor sees only the already-established answer, never the
@@ -46,7 +54,9 @@ def run(model, output, seed):
                                {"role":"user","content":neutral["speech"]}], seed)
             row = {"case":case,"criterion":criterion,"neutral":neutral,"emotional":emotional,
                    "style_only":styled}
+            row["synthetic_prefix"] = prefix
             rows.append(row)
+            output.write_text(json.dumps({"model":model,"seed":seed,"results":rows,"partial":True},ensure_ascii=False,indent=2),encoding="utf-8")
             print(json.dumps(row, ensure_ascii=False),flush=True)
     output.write_text(json.dumps({"model":model,"seed":seed,"results":rows,
           "note":"Manual semantic review required. Style-only must preserve neutral meaning, not repair it. Hosted CPU timings are not desktop Vulkan performance."},ensure_ascii=False,indent=2),encoding="utf-8")
