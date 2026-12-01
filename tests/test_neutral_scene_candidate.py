@@ -476,3 +476,42 @@ class NeutralSceneContractTests(unittest.TestCase):
         result = backend.plan_goals([{"role":"system","content":"scene"},
                                      {"role":"user","content":json.dumps(context)}])
         self.assertEqual(result["goals"], [])
+
+
+    def test_real_world_serializer_preserves_grounding_evidence_end_to_end(self):
+        from copy import deepcopy
+        world = json.loads((ROOT / "tests/fixtures/recovery_dialogue_1796055767.json").read_text())["world"]
+        request = ("Go use your fingers to grasp the light stick on the surface over there, "
+                   "and make it so light comes out of it.")
+        for visible in (True, False):
+            with self.subTest(visible=visible), TemporaryDirectory() as tmp:
+                snapshot = deepcopy(world)
+                snapshot["objects"]["flashlight"]["visible"] = visible
+                original_snapshot = deepcopy(snapshot)
+                backend = NeutralSceneBackend()
+                agent = NeutralSceneCandidate(backend, SessionStore(Path(tmp)),
+                                              ROOT / "data/characters/eli.json")
+                def fake(messages):
+                    context = json.loads(messages[-1]["content"])
+                    self.assertEqual(context["operator_request"], request)
+                    if visible:
+                        self.assertTrue(context["visible_object_catalog"]["flashlight"]["visible"])
+                        self.assertEqual(context["canonical_aliases"]["light stick"], "flashlight")
+                        self.assertEqual(context["grounded_request"], request.replace("light stick", "flashlight"))
+                        return {"kind":"action","speech":"I'll pick up the flashlight and turn it on.",
+                                "emotion":"cautious","goals":[
+                                    {"action":"take","target":"flashlight","argument":""},
+                                    {"action":"use","target":"flashlight","argument":"on"}]}
+                    self.assertNotIn("flashlight", context["visible_object_catalog"])
+                    self.assertNotIn("canonical_aliases", context)
+                    self.assertNotIn("grounded_request", context)
+                    return {"kind":"clarify","speech":"Where should I look?",
+                            "emotion":"cautious","goals":[]}
+                backend.original.plan_goals = fake
+                decision = agent.decide("fixture", request, snapshot)
+                self.assertEqual(snapshot, original_snapshot)
+                self.assertEqual(backend.last_model_calls, 1)
+                self.assertEqual(len(decision.actions), 2 if visible else 0)
+                if visible:
+                    self.assertEqual([(g["action"], g["target"], g["argument"]) for g in decision.actions],
+                                     [("take","flashlight",""),("use","flashlight","on")])
