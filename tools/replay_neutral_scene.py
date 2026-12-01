@@ -8,6 +8,8 @@ import time
 from ai_bridge.agent import SessionStore
 from ai_bridge.recovery import RecoveryAgent, RecoveryBackend
 from tools.neutral_scene_candidate import NeutralSceneCandidate
+from tools.scene_structured_plan import ScenePlanBackend, ScenePlanCandidate
+from ai_bridge.agent import BackendUnavailable
 
 ROOT = Path(__file__).resolve().parents[1]
 PERSONA = ROOT / "data/characters/eli.json"
@@ -31,20 +33,26 @@ CASES = [
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--profile", required=True, choices=("exact","current","neutral_scene"))
+    parser.add_argument("--profile", required=True, choices=("exact","current","neutral_scene","structured_plan"))
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     world = json.loads(FIXTURE.read_text(encoding="utf-8"))["world"]
     rows = []
     with TemporaryDirectory() as folder:
         store = SessionStore(Path(folder))
-        backend = RecoveryBackend(exact_context=args.profile == "exact")
-        cls = NeutralSceneCandidate if args.profile == "neutral_scene" else RecoveryAgent
+        backend = ScenePlanBackend() if args.profile == "structured_plan" else RecoveryBackend(exact_context=args.profile == "exact")
+        cls = ScenePlanCandidate if args.profile == "structured_plan" else (NeutralSceneCandidate if args.profile == "neutral_scene" else RecoveryAgent)
         agent = cls(backend, store, PERSONA)
         for name, history, user, expected in CASES:
             store.save(name, {"history": history, "facts": []})
             started = time.monotonic()
-            result = agent.decide(name, user, world)
+            try:
+                result = agent.decide(name, user, world)
+            except BackendUnavailable as exc:
+                rows.append({"case":name,"input":user,"scope_pass":False,"usable_response":False,
+                             "structural_pass":False,"error":str(exc),"category":exc.category})
+                print(name, "backend error", exc, flush=True)
+                continue
             actual = [[g["action"], g["target"], g["argument"]] for g in result.actions]
             scope = actual == expected or (name == "compound" and actual == [["use","flashlight","on"]])
             usable = bool(result.speech.strip()) and not result.status if not expected else not result.status
