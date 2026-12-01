@@ -1,0 +1,3 @@
+# Dialogue recovery experiment
+
+December 1 fresh session: no history/facts, 8329 prompt characters, 1738 input tokens, no truncation, 12016 ms inference. Wrong perspective in raw proposal before grounding. Current recovery is modified relative to exact Nov 23 baseline. Prior reference-scope experiment tied baseline 10/14 and is rejected. Compare exact, current, and one-call neutral scene-author architecture with named actor dialogue and room context; same archived schema, transport and engine validation. No default, voice, model or runtime changes. Evaluate actual raw dialogue as well as action scope before integration. CPU model nominally matches player model but player hash is unknown. No private transcript committed.
