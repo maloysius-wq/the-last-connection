@@ -2370,7 +2370,7 @@ class Agent:
                 "survey": r"\b(?:look|scan|survey|check|see|room)\b",
                 "experiment": r"\b(?:try|attempt|test|do|give)\b",
                 "inspect": r"\b(?:look|inspect|examine|read|check)\b",
-                "take": r"\b(?:grab|pick|take|collect)\b",
+                "take": r"\b(?:grab|pick|take|collect|retrieve|lift)\b",
                 "move_to": r"\b(?:go|walk|head|move|approach)\b",
                 "use": r"\b(?:use|switch|flip|turn|open|try|activate)\b",
                 "enter_code": r"\b(?:enter|type|key|try|punch)\b",
@@ -2394,7 +2394,7 @@ class Agent:
         # The line must describe the action that will actually be attempted,
         # not simply promise an unrelated operation or say "Okay, what next".
         cues = {
-            "take": r"\b(?:pick|grab|take|collect|retrieve)\b",
+            "take": r"\b(?:pick|grab|take|collect|retrieve|lift)\b",
             "move_to": r"\b(?:go|walk|head|move|approach|step)\b",
             "inspect": r"\b(?:look|inspect|examine|read|check|study)\b",
             "survey": r"\b(?:look|scan|survey|check|see)\b",
