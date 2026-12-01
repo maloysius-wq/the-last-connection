@@ -51,7 +51,7 @@ def main():
             result = agent.decide(name, user, world)
             actual = [[g["action"], g["target"], g["argument"]] for g in result.actions]
             scope = actual == expected or (name == "compound" and actual == [["use","flashlight","on"]])
-            usable = bool(result.speech.strip()) and not result.status if not expected else not result.status
+            usable = bool(result.speech.strip()) and not result.status
             allowed = scope and usable
             trace = [json.loads(line) for line in store.trace_path(name).read_text(encoding="utf-8").splitlines()]
             rows.append({"case":name,"input":user,"history":history,"expected_actions":expected,
