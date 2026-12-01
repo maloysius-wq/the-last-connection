@@ -39,6 +39,23 @@ def score_scope(name, actual, expected):
     return exact, implicit_take
 
 
+def raw_action_scope(trace, expected):
+    """Assess the initial model proposal independently of the engine decision."""
+    proposal = next((event.get("details", {}).get("proposal") for event in trace
+                     if event.get("kind") == "goal_model_proposal"), None)
+    if not isinstance(proposal, dict):
+        return None
+    writer = proposal.get("scene_writer")
+    if isinstance(writer, dict):
+        proposal = writer.get("baseline", proposal)
+    goals = proposal.get("goals")
+    if not isinstance(goals, list) or not all(isinstance(g, dict) for g in goals):
+        return False
+    kind_ok = (proposal.get("kind") == "action" if expected else
+               proposal.get("kind") in ("conversation", "clarify"))
+    return kind_ok and [[g.get("action"),g.get("target"),g.get("argument")] for g in goals] == expected
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", required=True, choices=("exact","current","isolated_scene"))
@@ -68,13 +85,15 @@ def main():
             trace = [json.loads(line) for line in store.trace_path(name).read_text(encoding="utf-8").splitlines()]
             rows.append({"case":name,"input":user,"history":history,"expected_actions":expected,
                          "actual_actions":actual,"scope_pass":scope,"exact_plan_pass":exact,
-                         "implicit_take_equivalent":implicit_take,
+                         "implicit_take_equivalent":implicit_take,"raw_plan_pass":raw_action_scope(trace, expected),
                          "usable_response":usable,"structural_pass":allowed,"decision":asdict(result),
                          "trace":trace,"elapsed_ms":round((time.monotonic()-started)*1000)})
             print(name, "scope", scope, "usable", usable, flush=True)
     report = {"profile":args.profile,"scope_passed":sum(r["scope_pass"] for r in rows),"structural_passed":sum(r["structural_pass"] for r in rows),
               "exact_plan_passed":sum(r.get("exact_plan_pass") is True for r in rows),
               "implicit_take_equivalent_count":sum(r.get("implicit_take_equivalent") is True for r in rows),
+              "raw_plan_passed":sum(r.get("raw_plan_pass") is True for r in rows),
+              "raw_plan_unavailable":sum(r.get("raw_plan_pass") is None for r in rows),
               "total":len(rows),"results":rows,"semantic_review":"Required: role attribution, answer relevance, name recall, uncertainty, no invented observations."}
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
