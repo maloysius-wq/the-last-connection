@@ -23,6 +23,7 @@ CASES = [
     ("indirect_pickup", [], "Could you lift the little handheld torch from the desk?", [["take","flashlight",""]]),
     ("negative_pickup", [], "Pick up the flashlight but leave it switched off.", [["take","flashlight",""]]),
     ("compound", [], "Pick up the flashlight and turn it on.", [["take","flashlight",""],["use","flashlight","on"]]),
+    ("creative_compound", [], "Go use your fingers to grasp the light stick on the surface over there, and make it so light comes out of it.", [["take","flashlight",""],["use","flashlight","on"]]),
     ("inspect", [], "Examine the electrical controls on the back wall.", [["inspect","breaker_box",""]]),
     ("hypothetical", [], "What do you think would happen if you opened the door?", []),
     ("missing", [], "Pick up the scissors.", []),

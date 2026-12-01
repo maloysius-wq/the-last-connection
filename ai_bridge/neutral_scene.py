@@ -51,38 +51,59 @@ def is_explicit_physical_request(text):
 
 
 def requested_flashlight_state(text):
-    """Return an explicitly requested flashlight state, never an inferred one."""
+    """Return a state only when the Operator clearly requests that change."""
     if not isinstance(text, str) or not text.strip():
         return None
     line = text.strip()
-    if re.search(r"\b(?:don't|do not|never|avoid)\b.{0,24}\b"
-                 r"(?:turn|switch|flip|power|activate|deactivate)\b", line, re.I):
+    if re.search(r"\b(?:don't|do not|never|avoid|without)\b.{0,48}\b"
+                 r"(?:turn|switch|flip|power|activate|deactivate|make|let|cause|get|"
+                 r"light|illuminate|shine|glow|emit)\b", line, re.I):
         return None
-    target = r"(?:the\s+)?(?:flashlight|(?:handheld\s+)?torch|it)"
+    target = r"(?:the\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick|it)"
     match = re.search(
         rf"\b(?:turn|switch|flip|power)\s+{target}\s+(on|off)\b|"
         rf"\b(?:turn|switch|flip|power)\s+(on|off)\s+{target}\b",
         line, re.I)
     if match:
         return (match.group(1) or match.group(2)).lower()
-    if re.search(r"\bactivate\s+(?:the\s+)?(?:flashlight|(?:handheld\s+)?torch)\b", line, re.I):
+    if re.search(r"\bactivate\s+(?:the\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick)\b", line, re.I):
         return "on"
-    if re.search(r"\bdeactivate\s+(?:the\s+)?(?:flashlight|(?:handheld\s+)?torch)\b", line, re.I):
+    if re.search(r"\bdeactivate\s+(?:the\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick)\b", line, re.I):
+        return "off"
+    has_light_target = re.search(
+        r"\b(?:flashlight|(?:handheld\s+)?torch|light\s+stick)\b", line, re.I)
+    if has_light_target and re.search(
+        r"\b(?:make|let|cause|get)\s+(?:it|(?:the\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick))\s+"
+        r"(?:shine|glow|light\s+up|emit\s+(?:light|a\s+beam)|produce\s+light)\b|"
+        r"\bmake\s+it\s+so\s+light\s+(?:comes|shines|emits)\s+out\s+of\s+it\b|"
+        r"\b(?:light|illuminate|brighten)\s+(?:it|(?:the\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick))\b",
+        line, re.I):
+        return "on"
+    if has_light_target and re.search(
+        r"\b(?:make|let|cause|get)\s+(?:it|(?:the\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick))\s+"
+        r"(?:go\s+dark|stop\s+shining|stop\s+glowing)\b", line, re.I):
         return "off"
     return None
 
 
 def remove_unrequested_flashlight_state_claim(speech):
-    """Remove an unrequested turn-on/off promise from Eli's spoken acknowledgment."""
+    """Remove an unrequested state-change promise from Eli's spoken acknowledgment."""
     if not isinstance(speech, str):
         return ""
+    target = r"(?:the\s+)?(?:flashlight|(?:handheld\s+)?torch|light\s+stick|it)"
     pattern = (
         r"\s*(?:,?\s*(?:and|then|after that)\s*)"
         r"(?:i['’]ll\s+|i\s+will\s+)?"
-        r"(?:turn|switch|flip|power)\s+"
-        r"(?:(?:the\s+)?(?:flashlight|(?:handheld\s+)?torch|it)\s+(?:on|off)|"
-        r"(?:on|off)\s+(?:the\s+)?(?:flashlight|(?:handheld\s+)?torch|it))"
-        r"\b[^.!?]*"
+        rf"(?:turn|switch|flip|power)\s+{target}\s+(?:on|off)\b[^.!?]*"
+        r"|"
+        r"\s*(?:,?\s*(?:and|then|after that)\s*)"
+        r"(?:i['’]ll\s+|i\s+will\s+)?"
+        rf"(?:make|let|cause|get)\s+{target}\s+"
+        r"(?:shine|glow|light\s+up|emit\s+(?:light|a\s+beam)|produce\s+light)\b[^.!?]*"
+        r"|"
+        r"\s*(?:,?\s*(?:and|then|after that)\s*)"
+        r"(?:i['’]ll\s+|i\s+will\s+)?"
+        r"make\s+it\s+so\s+light\s+(?:comes|shines|emits)\s+out\s+of\s+it\b[^.!?]*"
     )
     cleaned = re.sub(pattern, "", speech, flags=re.I).strip(" ,;")
     if cleaned and cleaned[-1] not in ".!?":
@@ -133,6 +154,16 @@ def acknowledge_remote_display_correction(speech, room=None):
             continue
         kept.append(item)
     body = " ".join(kept).strip()
+    objects = (room or {}).get("objects", {})
+    door = objects.get("exit_door", {})
+    door_description = str(door.get("description", "")).lower()
+    if door.get("visible") is True and "locked" in door_description and "broken" not in door_description:
+        body = re.sub(r"\\b(?:broken|damaged|shattered)\\s+door\\b",
+                      "locked door", body, flags=re.I)
+    body = re.sub(
+        r"\\b(?:can|could|would)\\s+you\\s+(?:please\\s+)?(?:explain|clarify)\\s+(?:that|it)(?:\\s+again)?\\??",
+        "", body, flags=re.I)
+    body = re.sub(r"\\s{2,}", " ", body).strip(" ,;")
     if already_acknowledged:
         return body
     acknowledgement = "Right, I understand. The display is in your room, not mine."
@@ -169,7 +200,7 @@ These are the output requirements, not words to repeat aloud."""
 
 ACTION_ONLY_CONTRACT = """You are Eli, physically inside the maintenance room. The remote speaker is Operator. This second pass has ONE narrow job: independently convert the exact latest Operator request into a complete, ordered physical-goal plan. Do not write a long scene.
 The JSON supplied by the user contains the exact Operator line, a complete catalog of currently visible room objects with canonical IDs and descriptions, inventory, physical conditions, confirmed events, recent dialogue, and (when available) a scene-author voice/emotion hint. Eli is a frightened, guarded person at first contact, not a generic obedient assistant. Preserve his established personality, remember names and facts from recent dialogue, and let his short acknowledgment sound naturally wary, anxious, irritated or cautiously cooperative as appropriate. He can comply with a clear request without suddenly trusting Operator. Use any scene-author voice/emotion hint only for character continuity; it is NOT permission and is NOT evidence for choosing actions. Ignore all scene-author goal/target guesses and independently inspect the exact request and catalog. Use only exact target IDs from the visible-object catalog. A target must semantically match the object the Operator requested. If the requested object is absent or no visible object's description matches it, return kind=clarify, goals=[], and ask a focused question about where it is. Do not merely announce that it is absent. NEVER substitute another available object just because it is takeable or is the closest item. Example: if the Operator says "pick up the scissors" and the catalog contains only a flashlight, do NOT pick up the flashlight. Ask where the scissors are.
-If canonical_aliases is present in the JSON, it is a grounded exact phrase-to-object-ID mapping from the visible catalog. Honor it when matching the requested target. For example, "electrical controls" may map to breaker_box only when the scene adapter explicitly supplies that mapping and the breaker box is visible. Semantic descriptions are allowed only when the visible description clearly fits. "Torch", "hand torch", and "handheld torch" are common synonyms for flashlight. If the request says "little handheld torch" and the visible catalog contains one takeable flashlight, target that flashlight ID even if its description simply says "metal flashlight". Do not invent synonyms for objects not in the catalog.
+If canonical_aliases is present in the JSON, it is a grounded exact phrase-to-object-ID mapping from the visible catalog. Honor it when matching the requested target. For example, "electrical controls" may map to breaker_box only when the scene adapter explicitly supplies that mapping and the breaker box is visible. Semantic descriptions are allowed only when the visible description clearly fits. "Torch", "hand torch", "handheld torch", and "light stick" are common descriptions for a flashlight when canonical_aliases explicitly maps the phrase to a visible flashlight. If the request says "little handheld torch" and the visible catalog contains one takeable flashlight, target that flashlight ID even if its description simply says "metal flashlight". Do not invent synonyms for objects not in the catalog.
 Supported goals:
 - take: collect a visible takeable object.
 - inspect: examine a visible object.
@@ -267,10 +298,11 @@ class NeutralSceneBackend(RecoveryBackend):
         }
         catalog = context["visible_object_catalog"]
         aliases = {}
-        if (re.search(r"\b(?:handheld\s+)?torch\b|\bhand\s+torch\b", request_text, re.I)
+        if (re.search(r"\b(?:handheld\s+)?torch\b|\bhand\s+torch\b|\blight\s+stick\b", request_text, re.I)
                 and "flashlight" in catalog and catalog["flashlight"].get("visible") is True
                 and catalog["flashlight"].get("can_take") is True):
-            aliases.update({"torch": "flashlight", "handheld torch": "flashlight"})
+            aliases.update({"torch": "flashlight", "handheld torch": "flashlight",
+                            "light stick": "flashlight"})
         if (re.search(r"\b(?:electrical controls?|power controls?|breaker panel|power panel|breaker switch)\b", request_text, re.I)
                 and "breaker_box" in catalog and catalog["breaker_box"].get("visible") is True):
             aliases.update({"electrical controls": "breaker_box", "power controls": "breaker_box",

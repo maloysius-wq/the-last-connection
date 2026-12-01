@@ -309,6 +309,12 @@ class NeutralSceneContractTests(unittest.TestCase):
         self.assertEqual(requested_flashlight_state("Pick up the flashlight and turn it on."), "on")
         self.assertEqual(requested_flashlight_state("Switch the flashlight off."), "off")
         self.assertEqual(requested_flashlight_state("Turn on the handheld torch."), "on")
+        creative = ("Go use your fingers to grasp the light stick on the surface over there, "
+                    "and make it so light comes out of it.")
+        self.assertEqual(requested_flashlight_state(creative), "on")
+        self.assertEqual(requested_flashlight_state("Make the flashlight shine."), "on")
+        self.assertIsNone(requested_flashlight_state(
+            "Pick up the light stick, but don't make it so light comes out of it."))
 
     def test_explicit_compound_flashlight_request_keeps_activation(self):
         backend = NeutralSceneBackend()
@@ -369,18 +375,21 @@ class NeutralSceneContractTests(unittest.TestCase):
         request = "No, the display is in my room, not yours. You are somewhere else. What can you see around you?"
         self.assertTrue(is_remote_display_location_correction(request))
         raw = ("I don't see a display. I'm in a maintenance chamber, dimly lit. "
-               "The room is small, with a desk, a breaker box, and a locked door. "
+               "The room is small, with a desk, a breaker box, and a broken door. "
                "What do you mean by 'you're somewhere else'? I don't see any screen or display at all. "
                "Are you saying I'm not in this room?")
         repaired = acknowledge_remote_display_correction(raw, {
             "objects": {
                 "desk":{"visible":True},
                 "breaker_box":{"visible":True},
-                "exit_door":{"visible":True},
+                "exit_door":{"visible":True,"description":"A heavy locked door on the back wall."},
             }})
         self.assertIn("The display is in your room, not mine.", repaired)
         self.assertIn("maintenance chamber", repaired)
         self.assertIn("desk", repaired)
+        self.assertIn("locked door", repaired)
+        self.assertNotIn("broken door", repaired)
+        self.assertNotIn("explain that again", repaired)
         self.assertNotIn("I don't see a display", repaired)
         self.assertNotIn("What do you mean", repaired)
         self.assertNotIn("Are you saying", repaired)
@@ -398,4 +407,34 @@ class NeutralSceneContractTests(unittest.TestCase):
         self.assertIn("display is in your room, not mine", result["speech"])
         self.assertTrue(backend.last_plan_trace["remote_display_correction_repaired"])
         self.assertEqual(backend.last_model_calls, 1)
+
+
+
+    def test_light_stick_alias_preserves_explicit_natural_activation(self):
+        backend = NeutralSceneBackend()
+        calls = []
+        def fake(messages):
+            calls.append(messages)
+            context = json.loads(messages[-1]["content"])
+            self.assertEqual(context["canonical_aliases"]["light stick"], "flashlight")
+            return {"kind":"action","speech":"I'll pick up the light stick and make it shine.",
+                    "emotion":"cautious","goals":[
+                        {"action":"take","target":"flashlight","argument":""},
+                        {"action":"use","target":"flashlight","argument":"on"}]}
+        backend.original.plan_goals = fake
+        request = ("Go use your fingers to grasp the light stick on the surface over there, "
+                   "and make it so light comes out of it.")
+        context = {"Eli_room":{"objects":{"flashlight":{"description":"A metal flashlight resting on the desk.",
+                                                       "visible":True,"can_take":True}},
+                               "inventory":[],"conditions":{}},
+                   "latest_line":{"speaker":"Operator","line":request},
+                   "recent_dialogue":[],"Eli_confirmed_events":[],
+                   "confirmed_code":{"confirmed_code":None}}
+        result = backend.plan_goals([{"role":"system","content":"scene"},
+                                     {"role":"user","content":json.dumps(context)}])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(backend.last_model_calls, 1)
+        self.assertEqual(result["goals"], [
+            {"action":"take","target":"flashlight","argument":""},
+            {"action":"use","target":"flashlight","argument":"on"}])
 
