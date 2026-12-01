@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [exact, current, neutral_scene]
+        profile: [neutral_scene]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

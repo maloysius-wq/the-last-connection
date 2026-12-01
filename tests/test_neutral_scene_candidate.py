@@ -25,3 +25,8 @@ class NeutralSceneContractTests(unittest.TestCase):
             self.assertNotIn(user, messages[0]["content"])
             base = RecoveryAgent(RecoveryBackend(), store, ROOT / "data/characters/eli.json")
             self.assertEqual(agent.conversation_system, base.conversation_system)
+
+    def test_non_action_contract_requires_empty_goals(self):
+        from tools.neutral_scene_candidate import SCENE_CONTRACT
+        self.assertIn("goals MUST be the empty array []", SCENE_CONTRACT)
+        self.assertIn("kind MUST be action", SCENE_CONTRACT)
