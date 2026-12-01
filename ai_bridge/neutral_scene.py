@@ -278,7 +278,7 @@ def dialogue_provenance(history, request):
         return " ".join(re.findall(r"\w+", str(line).casefold()))
     latest = normalize(eli[-1].get("line", ""))
     repeats = [entry for entry in eli[:-1] if normalize(entry.get("line", "")) == latest]
-    if len(latest.split()) >= 8 and repeats and re.search(
+    if len(latest.split()) >= 8 and repeats and re.search(r"\byou\b|\byour\b", request, re.I) and re.search(
             r"\b(?:repeat(?:ed|ing)?|same (?:reply|answer|thing|words)|said that already)\b", request, re.I):
         return {"type": "verified_eli_repetition", "speaker": "Eli",
                 "statement": eli[-1]["line"], "occurrences": len(repeats) + 1}
@@ -288,7 +288,10 @@ def dialogue_provenance(history, request):
     words = set(normalize(request).split()) - {
         "you", "your", "were", "one", "that", "this", "what", "about",
         "said", "brought", "mentioned", "asked", "introduced", "suggested",
-        "talking", "which", "there", "have", "with", "just", "when", "did"}
+        "talking", "which", "there", "have", "with", "just", "when", "did",
+        "the", "and", "was", "is", "are", "a", "an", "i", "me", "my", "it", "up",
+        "who", "why", "how", "do", "not", "to", "of", "in", "on", "for", "from",
+        "can", "could", "would", "should", "earlier", "before", "again", "really", "please"}
     matches = [(len(words & set(normalize(entry.get("line", "")).split())), entry)
                for entry in eli]
     score, entry = max(reversed(matches), key=lambda item: item[0])
@@ -296,7 +299,8 @@ def dialogue_provenance(history, request):
         # An immediate reference to "that" can refer to the last Eli line,
         # but never guess a remote or ambiguous topic from distant history.
         if not (history[-1].get("speaker") == "Eli" and re.search(
-                r"\b(?:that|it|this)\b", request, re.I)):
+                r"\byou\b.{0,50}\b(?:brought (?:that|it|this) up|said (?:that|this)|mentioned (?:that|this))\b",
+                request, re.I)):
             return {}
         entry = eli[-1]
     return {"type": "eli_prior_statement_reference", "speaker": "Eli",
