@@ -110,7 +110,7 @@ class NeutralSceneContractTests(unittest.TestCase):
                     "emotion":"cautious",
                     "goals":[{"action":"take","target":"flashlight","argument":""}]}
         backend.original.plan_goals = fake
-        context = {"Eli_room":{"objects":{"flashlight":{"description":"A metal flashlight resting on the desk.","can_take":True}},
+        context = {"Eli_room":{"objects":{"flashlight":{"description":"A metal flashlight resting on the desk.","visible":True,"can_take":True}},
                                "inventory":[],"conditions":{}},
                    "latest_line":{"speaker":"Operator","line":"Could you lift the little handheld torch from the desk?"},
                    "Eli_confirmed_events":[],"confirmed_code":{"confirmed_code":None}}
