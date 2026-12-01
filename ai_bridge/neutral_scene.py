@@ -231,8 +231,14 @@ class NeutralSceneAgent(GroundedHistoricalAgent):
             if clean is not None:
                 history.append({"speaker": "Operator" if clean["role"] == "user" else "Eli",
                                 "line": clean["content"]})
+        # The frozen historical serializer filters invisible objects, then
+        # omits their visibility flag. Restore that fact only for the objects
+        # it already admitted, so downstream grounding can verify visibility.
+        perceived = self._perceived_world(world)
+        for item in perceived["objects"].values():
+            item["visible"] = True
         context = {
-            "Eli_room": self._perceived_world(world),
+            "Eli_room": perceived,
             "Eli_confirmed_events": state.get("facts", [])[-6:],
             "confirmed_code": known_code_context(state.get("facts", [])),
             "recent_dialogue": history,
