@@ -1,0 +1,3 @@
+# Isolated scene dialogue integration candidate
+
+The attributed scene writer is wired as an explicit isolated_scene profile, with original recovery/exact/experimental profiles retained. The experiment's exact dialogue prompt and routing are moved into the packaged bridge. The initial planner retains sole action proposal authority; a second writer may only replace conversational speech when both outputs have empty goals. Record two actual calls when the writer is attempted. No default change at this checkpoint, no voice/model/save changes. Do not promote until reviewing real-model run 46686919362 and validating the packaged branch. Known preexisting action-scope weaknesses remain. This candidate is not a published update.

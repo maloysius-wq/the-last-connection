@@ -20,6 +20,7 @@ from urllib import request, error
 
 from ai_bridge.agent import Agent, LlamaCppBackend, SessionStore
 from ai_bridge.recovery import RecoveryAgent, RecoveryBackend
+from ai_bridge.scene_dialogue import IsolatedSceneBackend, IsolatedSceneCandidate
 from ai_bridge.server import create_handler
 from ai_bridge.voice import LocalVoiceService, VoiceError, VoiceUnavailable, resolve_voice_engine
 from portable.supervisor import ModelSupervisor, exit_status, stop_child
@@ -121,6 +122,8 @@ def build_dialogue_backend(config: dict) -> LlamaCppBackend:
     Older profiles remain explicitly selectable for controlled local comparison.
     """
     profile = config.get("dialogue_profile")
+    if profile == "isolated_scene":
+        return IsolatedSceneBackend()
     if profile == "separated_dialogue":
         return LlamaCppBackend(separate_understanding=True)
     if profile == "quality_baseline":
@@ -132,6 +135,12 @@ def build_dialogue_backend(config: dict) -> LlamaCppBackend:
         canonical_streaming=True,
         streaming=config.get("stream_dialogue", True) is not False,
         cache_reuse=64 if config.get("reuse_prompt_chunks", True) is not False else 0)
+
+
+def dialogue_agent_type(backend):
+    if isinstance(backend, IsolatedSceneBackend):
+        return IsolatedSceneCandidate
+    return RecoveryAgent if isinstance(backend, RecoveryBackend) else Agent
 
 
 def warm_dialogue(messages=None) -> dict:
@@ -438,7 +447,7 @@ def main() -> int:
         dialogue_profile = (backend.profile if isinstance(backend, RecoveryBackend) else
                             "experimental" if experimental_dialogue else
                             "quality_baseline" if not backend.separate_understanding else "separated_dialogue")
-        agent_type = RecoveryAgent if isinstance(backend, RecoveryBackend) else Agent
+        agent_type = dialogue_agent_type(backend)
         agent = agent_type(backend, SessionStore(saves / "sessions"),
                            resource_directory() / "data" / "characters" / "eli.json")
         dialogue_warmup = {"status": "skipped"}
