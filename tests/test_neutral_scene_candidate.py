@@ -165,3 +165,91 @@ class NeutralSceneContractTests(unittest.TestCase):
         result = backend.plan_goals([{"role":"system","content":"scene"},
                                      {"role":"user","content":json.dumps(context)}])
         self.assertEqual(result["emotion"], "afraid")
+
+
+    def test_polite_physical_request_routes_even_if_scene_author_refuses(self):
+        backend = NeutralSceneBackend()
+        calls = []
+        def fake(messages):
+            calls.append(messages)
+            if len(calls) == 1:
+                return {"kind":"conversation","speech":"I don't know what you want with it.",
+                        "emotion":"afraid","goals":[]}
+            context = json.loads(messages[-1]["content"])
+            self.assertEqual(context["scene_author_kind"], "conversation")
+            self.assertEqual(context["canonical_aliases"]["torch"], "flashlight")
+            return {"kind":"action","speech":"I'll lift the flashlight from the desk.",
+                    "emotion":"calm","goals":[{"action":"take","target":"flashlight","argument":""}]}
+        backend.original.plan_goals = fake
+        context = {"Eli_room":{"objects":{"flashlight":{"description":"A metal flashlight on the desk.",
+                                                       "visible":True,"can_take":True}},
+                               "inventory":[],"conditions":{}},
+                   "latest_line":{"speaker":"Operator","line":"Could you lift the little handheld torch from the desk?"},
+                   "Eli_confirmed_events":[],"confirmed_code":{"confirmed_code":None}}
+        result = backend.plan_goals([{"role":"system","content":"scene"},
+                                     {"role":"user","content":json.dumps(context)}])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(result["kind"], "action")
+        self.assertEqual(result["goals"][0]["target"], "flashlight")
+        self.assertEqual(backend.last_plan_trace["routing_override"], "explicit_player_action_request")
+
+    def test_electrical_controls_alias_routes_inspection(self):
+        backend = NeutralSceneBackend()
+        calls = []
+        def fake(messages):
+            calls.append(messages)
+            if len(calls) == 1:
+                return {"kind":"conversation","speech":"What do you want me to do with it?",
+                        "emotion":"afraid","goals":[]}
+            context = json.loads(messages[-1]["content"])
+            self.assertEqual(context["canonical_aliases"]["electrical controls"], "breaker_box")
+            return {"kind":"action","speech":"I'll examine the breaker box.",
+                    "emotion":"cautious","goals":[{"action":"inspect","target":"breaker_box","argument":""}]}
+        backend.original.plan_goals = fake
+        context = {"Eli_room":{"objects":{"breaker_box":{"description":"A breaker box on the back wall.",
+                                                       "visible":True,"can_take":False}},
+                               "inventory":[],"conditions":{}},
+                   "latest_line":{"speaker":"Operator","line":"Examine the electrical controls on the back wall."},
+                   "Eli_confirmed_events":[],"confirmed_code":{"confirmed_code":None}}
+        result = backend.plan_goals([{"role":"system","content":"scene"},
+                                     {"role":"user","content":json.dumps(context)}])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(result["kind"], "action")
+        self.assertEqual(result["goals"][0]["target"], "breaker_box")
+
+    def test_hypothetical_stays_conversation_without_action_pass(self):
+        backend = NeutralSceneBackend()
+        calls = []
+        backend.original.plan_goals = lambda messages: calls.append(messages) or {
+            "kind":"conversation","speech":"I don't know what would happen.","emotion":"afraid","goals":[]}
+        context = {"latest_line":{"speaker":"Operator","line":"What do you think would happen if you opened the door?"}}
+        result = backend.plan_goals([{"role":"system","content":"scene"},
+                                     {"role":"user","content":json.dumps(context)}])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(backend.last_model_calls, 1)
+        self.assertEqual(result["kind"], "conversation")
+
+    def test_negative_command_is_not_promoted_to_action(self):
+        backend = NeutralSceneBackend()
+        calls = []
+        backend.original.plan_goals = lambda messages: calls.append(messages) or {
+            "kind":"conversation","speech":"Okay, I won't touch it.","emotion":"cautious","goals":[]}
+        context = {"latest_line":{"speaker":"Operator","line":"Don't pick up the flashlight."}}
+        result = backend.plan_goals([{"role":"system","content":"scene"},
+                                     {"role":"user","content":json.dumps(context)}])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(result["kind"], "conversation")
+
+    def test_missing_code_is_clarified_even_if_scene_author_treats_as_conversation(self):
+        backend = NeutralSceneBackend()
+        calls = []
+        backend.original.plan_goals = lambda messages: calls.append(messages) or {
+            "kind":"conversation","speech":"I don't know what you want me to enter.","emotion":"afraid","goals":[]}
+        context = {"Eli_room":{"objects":{"keypad":{"description":"four-digit keypad","visible":True}}},
+                   "latest_line":{"speaker":"Operator","line":"Enter the code on the keypad."},
+                   "Eli_confirmed_events":[],"confirmed_code":{"confirmed_code":None}}
+        result = backend.plan_goals([{"role":"system","content":"scene"},
+                                     {"role":"user","content":json.dumps(context)}])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(result["kind"], "clarify")
+        self.assertIn("four digits", result["speech"])

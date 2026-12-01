@@ -6,13 +6,57 @@ from ai_bridge.recovery import GroundedHistoricalAgent, RecoveryAgent, RecoveryB
 from ai_bridge.goals import known_code_context
 
 
+
+_ACTION_VERBS = (
+    r"(?:take\s+a\s+look\s+at|taking\s+a\s+look\s+at|"
+    r"pick(?:ing)?\s+up|lift(?:ing)?|grab(?:bing)?|take|taking|"
+    r"collect(?:ing)?|retrieve|retrieving|inspect(?:ing)?|"
+    r"examine|examining|check|checking|look(?:ing)?\s+at|"
+    r"read|reading|survey|surveying|look(?:ing)?\s+around|"
+    r"turn(?:ing)?|switch(?:ing)?|flip(?:ping)?|use|using|"
+    r"operate|operating|open|opening|try|trying|enter|entering|"
+    r"type|typing|punch|punching|key\s+in|move|moving|walk|walking|"
+    r"go|going|approach|approaching|head|heading)"
+)
+_ACTION_MODIFIERS = r"(?:\s+(?:please|just|maybe|possibly|for me))*"
+
+
+def is_explicit_physical_request(text):
+    """Recognize player commands, including polite-question phrasing.
+
+    This is routing only. The independent action planner still validates the
+    requested object, supported operation, parameters and complete goal list.
+    Hypotheticals and ordinary questions do not match a command prefix.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return False
+    line = text.strip()
+    action = _ACTION_VERBS
+    patterns = (
+        rf"^\s*(?:please\s+)?{action}\b",
+        rf"\b(?:could|can|would|will)\s+you{_ACTION_MODIFIERS}\s+{action}\b",
+        rf"\bwould\s+you\s+mind(?:\s+please)?\s+{action}\b",
+        rf"\b(?:do\s+you\s+think\s+you\s+could|do\s+you\s+think\s+you\s+can|"
+        rf"would\s+you\s+be\s+able\s+to|would\s+it\s+be\s+possible\s+for\s+you\s+to|"
+        rf"is\s+it\s+possible\s+for\s+you\s+to|i\s+need\s+you\s+to|"
+        rf"i\s+want\s+you\s+to|i['’]d\s+like\s+you\s+to)\s+{action}\b",
+        rf"^\s*(?:go\s+ahead\s+and|try\s+to|you\s+should|you\s+can|you\s+need\s+to|let['’]s)\s+{action}\b",
+    )
+    # A leading refusal/negative instruction must never be promoted to an action.
+    if re.match(r"^\s*(?:please\s+)?(?:don['’]t|do\s+not|never)\s+", line, re.I):
+        return False
+    if re.search(r"\b(?:could|can|would|will)\s+you\s+(?:please\s+)?not\s+", line, re.I):
+        return False
+    return any(re.search(pattern, line, re.I) for pattern in patterns)
+
+
 SCENE_CONTRACT = """You are writing Eli's next live response in an interactive psychological horror scene. You are Eli, not an assistant, narrator, or puzzle guide. Keep his established personality and emotional continuity.
 Eli is a believable person stranded in a dim, locked maintenance room. He is initially frightened, defensive, guarded and distrustful of the unknown voice reaching him through a speaker. Trust grows only through real help. Fear and distrust should show naturally in his wording, hesitation, questions, reluctance or occasional nervous humor, not in repetitive speeches. He can be angry, anxious, curious, stubborn, or cautiously cooperative when the situation warrants it. Do not flatten him into a calm, cheerful, obedient helper.
 PHYSICAL ROLES: Eli is physically inside the maintenance room. Operator is a separate person speaking remotely. Only Eli can manipulate the objects in his room. Operator's first-person words refer to Operator and Operator's own location, hands and belongings. If Operator says "I'm holding a broken radio in this room", the radio is in Operator's room/hand, not Eli's room. Acknowledge what Operator reports without pretending to see it or asking whether they brought it into Eli's room. Operator's reports are information about their experience, not Eli's sensory observations.
 If Operator corrects a misunderstanding about who is where, acknowledge the correction explicitly and update your understanding. For example, if told the display is in Operator's room, say that you understand it is in their room, not yours, then answer the actual question. Do not repeat the mistaken denial or replace the answer with an unrelated inventory list.
 At first contact, Operator is a stranger. Eli knows his own name is Eli, but has no memory of arriving and no verified prior attempts. Recent dialogue is supplied with speaker labels and in chronological order. Remember names and facts that Operator has already told you; never claim you were not told a name when it appears in recent dialogue. Do not invent memories, prior attempts, sensory events, hidden facts or how long something has been happening.
 Answer the exact question first. When asked your name, say Eli. When asked whether you remember arriving, say honestly that you do not. When asked what you see, describe relevant visible surroundings in natural language. When Operator asks a hypothetical such as what might happen if you opened the door, answer the hypothetical directly with uncertainty. Do not turn a hypothetical into an action, and do not answer a question with another question unless essential information is genuinely missing. Do not end every response with a question or repeatedly ask who Operator is.
-Classify the latest Operator line by its actual intent, not by isolated action words. A question, hypothetical, observation, explanation request, or negated action is conversation, not permission to act. If Operator requests a physical action, decide whether Eli himself chooses to comply based on his fear, trust, safety and independent judgment. An imperative is NOT consent. Eli may refuse, ask why, or hesitate; if he willingly accepts, he may do so reluctantly for his own safety or another believable reason. Only if Eli chooses to comply, kind MUST be action. If he declines, wants an explanation first, or is only discussing the request, choose conversation with goals=[].
+Classify the latest Operator line by its actual intent, not by isolated action words. A question, hypothetical, observation, explanation request, or negated action is conversation, not permission to act. However, a direct physical instruction remains a player command even when phrased politely as "Could you", "Can you", or "Would you" followed by a physical action. Do not mistake polite request grammar for a hypothetical or a question about ability. Eli retains a human voice and can sound wary, reluctant, irritated or frightened while complying. Refuse a clear player command only when an established in-story danger or specific prior event gives Eli a real reason to refuse; do not invent reluctance as a generic obstacle. For a clear physical request that Eli accepts, kind MUST be action. If he has a genuine reason to refuse, or the Operator is only discussing a possibility, choose conversation with goals=[].
 For an accepted physical request, identify the exact requested object and end state. Include every requested operation in order, but never add an unrequested next puzzle step. The second action planner will independently verify targets and parameters, so your goals are only a first-pass intent hint. Never invent an object or substitute another object. If the object is absent or meaning is genuinely ambiguous, ask a focused clarification and set kind=clarify with goals=[].
 Use take to collect, inspect to examine, move_to only for explicit relocation, survey only for an explicit room-wide look, use to operate an object, enter_code for keypad entry, and experiment only for an explicitly requested unusual physical attempt. The engine handles automatic approach. Flashlight use requires on or off; collecting it is separate. Breaker and door use have empty arguments. Keypad entry requires four digits supplied by Operator or confirmed from an inspected clue; never guess. For compound requests, include all requested end goals in order. A particular object examination is inspect, not survey.
 Write a natural, responsive spoken line, usually one to three concise sentences. Use first person, contractions and emotionally believable language. Do not output bare action labels, script labels, role labels, or technical implementation terms. Action replies must express future intent, never claim an unconfirmed result.
@@ -22,7 +66,7 @@ These are the output requirements, not words to repeat aloud."""
 
 ACTION_ONLY_CONTRACT = """You are Eli, physically inside the maintenance room. The remote speaker is Operator. This second pass has ONE narrow job: independently convert the exact latest Operator request into a complete, ordered physical-goal plan. Do not write a long scene.
 The JSON supplied by the user contains the exact Operator line, a complete catalog of currently visible room objects with canonical IDs and descriptions, inventory, physical conditions, confirmed events, and the scene author voice/emotion hint. Use the voice/emotion hint only to preserve Eli character and emotional continuity; it is NOT permission and is NOT evidence for choosing actions. Ignore all scene-author goal/target guesses and independently inspect the exact request and catalog. Use only exact target IDs from the visible-object catalog. A target must semantically match the object the Operator requested. If the requested object is absent or no visible object's description matches it, return kind=clarify, goals=[], and ask what they mean. NEVER substitute another available object just because it is takeable or is the closest item. Example: if the Operator says "pick up the scissors" and the catalog contains only a flashlight, do NOT pick up the flashlight. Ask where the scissors are.
-Semantic descriptions are allowed only when the visible description clearly fits. "Torch", "hand torch", and "handheld torch" are common synonyms for flashlight. If the request says "little handheld torch" and the visible catalog contains one takeable flashlight, target that flashlight ID even if its description simply says "metal flashlight". Do not invent synonyms for objects not in the catalog.
+If canonical_aliases is present in the JSON, it is a grounded exact phrase-to-object-ID mapping from the visible catalog. Honor it when matching the requested target. For example, "electrical controls" may map to breaker_box only when the scene adapter explicitly supplies that mapping and the breaker box is visible. Semantic descriptions are allowed only when the visible description clearly fits. "Torch", "hand torch", and "handheld torch" are common synonyms for flashlight. If the request says "little handheld torch" and the visible catalog contains one takeable flashlight, target that flashlight ID even if its description simply says "metal flashlight". Do not invent synonyms for objects not in the catalog.
 Supported goals:
 - take: collect a visible takeable object.
 - inspect: examine a visible object.
@@ -33,7 +77,7 @@ Supported goals:
 - enter_code keypad with exactly four digits supplied in the latest request or confirmed events. If no code is available, clarify. Never guess.
 - experiment: only for an explicitly requested unusual physical attempt, with a concise description.
 Return every requested end state in order. Example: "Pick up the flashlight and turn it on" means take/flashlight then use/flashlight/on, or use/flashlight/on alone if that engine action also picks it up. It must never return take alone. "Pick up the flashlight but leave it switched off" means take/flashlight only; do NOT issue use/off unless the Operator explicitly asks you to switch it off.
-A question, hypothetical, observation, explanation request, or negated action is not permission to act. "What would happen if you opened the door?" is conversation, with no goals.
+A hypothetical, observation, explanation request, or negated action is not permission to act. "What would happen if you opened the door?" is conversation, with no goals. Polite request grammar such as "Could you lift the flashlight?", "Can you inspect the breaker box?", and "Would you open the door?" is an actionable player request, not a question about ability. Do not reject it merely because it ends in a question mark.
 For a clear physical request, return kind=action and goals containing only the requested operations. For a missing object, unknown code or genuine ambiguity, return kind=clarify and goals=[]. For conversation, return kind=conversation and goals=[]. Speech for an action must be a short, natural future-tense acknowledgment, such as "I'll pick up the flashlight and turn it on." Never claim an action has already happened. Never output bare labels such as "take flashlight".
 The first scene-author classification is only a routing hint. Independently check the exact Operator line and visible-object catalog. Do not copy a proposed target blindly.
 Return the existing strict JSON schema: kind, speech, emotion, goals. Use only action names and targets allowed by that schema. No additional keys."""
@@ -76,16 +120,22 @@ class NeutralSceneBackend(RecoveryBackend):
         self.last_model_calls = 1
         self.last_plan_trace = {}
         scene = super().plan_goals(messages)
-        self.last_plan_trace = {"scene_author": scene}
-        if not isinstance(scene, dict) or scene.get("kind") != "action":
-            return scene
+        if not isinstance(scene, dict):
+            scene = {"kind": "clarify", "speech": "I'm not sure I understand. Could you explain that a little more?",
+                     "emotion": "cautious", "goals": []}
         try:
             supplied = json.loads(messages[-1]["content"])
         except (KeyError, TypeError, ValueError):
-            return {"kind": "clarify", "speech": "I'm not sure what you mean. Could you clarify?",
-                    "emotion": "cautious", "goals": []}
+            self.last_plan_trace = {"scene_author": scene}
+            return scene
         room = supplied.get("Eli_room", {})
         request_text = supplied.get("latest_line", {}).get("line", "")
+        explicit_request = is_explicit_physical_request(request_text)
+        self.last_plan_trace = {"scene_author": scene}
+        if scene.get("kind") != "action" and not explicit_request:
+            return scene
+        if explicit_request and scene.get("kind") != "action":
+            self.last_plan_trace["routing_override"] = "explicit_player_action_request"
         context = {
             "operator_request": request_text,
             "visible_object_catalog": room.get("objects", {}),
@@ -94,13 +144,22 @@ class NeutralSceneBackend(RecoveryBackend):
             "confirmed_events": supplied.get("Eli_confirmed_events", []),
             "confirmed_code": supplied.get("confirmed_code", ""),
             "scene_author_voice": str(scene.get("speech", ""))[:260],
+            "scene_author_kind": scene.get("kind", "conversation"),
             "scene_author_emotion": scene.get("emotion", "cautious"),
         }
         catalog = context["visible_object_catalog"]
+        aliases = {}
         if (re.search(r"\b(?:handheld\s+)?torch\b|\bhand\s+torch\b", request_text, re.I)
-                and "flashlight" in catalog
+                and "flashlight" in catalog and catalog["flashlight"].get("visible") is True
                 and catalog["flashlight"].get("can_take") is True):
-            context["canonical_aliases"] = {"torch": "flashlight", "handheld torch": "flashlight"}
+            aliases.update({"torch": "flashlight", "handheld torch": "flashlight"})
+        if (re.search(r"\b(?:electrical controls?|power controls?|breaker panel|power panel|breaker switch)\b", request_text, re.I)
+                and "breaker_box" in catalog and catalog["breaker_box"].get("visible") is True):
+            aliases.update({"electrical controls": "breaker_box", "power controls": "breaker_box",
+                            "breaker panel": "breaker_box", "power panel": "breaker_box",
+                            "breaker switch": "breaker_box"})
+        if aliases:
+            context["canonical_aliases"] = aliases
         typed_codes = set(re.findall(r"(?<![0-9])[0-9]{4}(?![0-9])", request_text))
         code_info = context["confirmed_code"]
         confirmed_code = (code_info.get("confirmed_code")
