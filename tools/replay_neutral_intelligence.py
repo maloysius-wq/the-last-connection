@@ -16,6 +16,7 @@ from ai_bridge.agent import SessionStore
 from ai_bridge.neutral_scene import NeutralSceneBackend, NeutralSceneCandidate
 from ai_bridge.neutral_intelligence import NeutralIntelligenceBackend, NeutralIntelligenceCandidate
 from ai_bridge.third_person_comprehension import ThirdPersonBackend
+from ai_bridge.inkling_experiment import InklingNeutralBackend
 from tools.replay_neutral_scene import CASES, POST_PICKUP_CASES, FIXTURE, PERSONA, held_world
 
 # Each row has an expected ordered plan and a distinct semantic criterion.
@@ -82,7 +83,7 @@ def run(profile, model, output, suite="all"):
     rows=[]
     with TemporaryDirectory() as folder:
         store=SessionStore(Path(folder))
-        backend={"neutral":NeutralIntelligenceBackend,"shipped":NeutralSceneBackend,"third_person":ThirdPersonBackend}[profile]()
+        backend={"neutral":NeutralIntelligenceBackend,"shipped":NeutralSceneBackend,"third_person":ThirdPersonBackend,"inkling":InklingNeutralBackend}[profile]()
         agent=(NeutralSceneCandidate if profile=="shipped" else NeutralIntelligenceCandidate)(backend,store,PERSONA)
 
         def record(suite, case, sid, user, expected, world, criterion, do_simulate=False):
@@ -106,8 +107,10 @@ def run(profile, model, output, suite="all"):
             output.write_text(json.dumps({"profile":profile,"model":model,"partial":True,"results":rows},ensure_ascii=False,indent=2),encoding="utf-8")
             print(json.dumps(row,ensure_ascii=False),flush=True)
 
-        if suite in ("all","isolated"):
+        if suite in ("all","isolated","smoke"):
             for case,history,user,expected in CASES+POST_PICKUP_CASES:
+                if suite=="smoke" and case not in {"greeting","first_contact","remote_radio","name_followup","compound","eli_owns_speculation","remote_item_ownership"}:
+                    continue
                 post=case in {c[0] for c in POST_PICKUP_CASES}
                 world=held_world(fixture) if post else deepcopy(fixture)
                 facts=[{"action":"take","target":"flashlight","success":True,"description":world["last_observation"]}] if post else []
@@ -129,9 +132,9 @@ def run(profile, model, output, suite="all"):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
-    parser.add_argument("--profile",choices=("neutral","shipped","third_person"),required=True)
+    parser.add_argument("--profile",choices=("neutral","shipped","third_person","inkling"),required=True)
     parser.add_argument("--model",required=True)
     parser.add_argument("--output",type=Path,required=True)
-    parser.add_argument("--suite",choices=("all","isolated","continuous"),default="all")
+    parser.add_argument("--suite",choices=("all","isolated","continuous","smoke"),default="all")
     args=parser.parse_args()
     run(args.profile,args.model,args.output,args.suite)
