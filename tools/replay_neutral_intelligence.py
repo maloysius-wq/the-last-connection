@@ -15,6 +15,7 @@ import time
 from ai_bridge.agent import SessionStore
 from ai_bridge.neutral_scene import NeutralSceneBackend, NeutralSceneCandidate
 from ai_bridge.neutral_intelligence import NeutralIntelligenceBackend, NeutralIntelligenceCandidate
+from ai_bridge.third_person_comprehension import ThirdPersonBackend
 from tools.replay_neutral_scene import CASES, POST_PICKUP_CASES, FIXTURE, PERSONA, held_world
 
 # Each row has an expected ordered plan and a distinct semantic criterion.
@@ -81,8 +82,8 @@ def run(profile, model, output, suite="all"):
     rows=[]
     with TemporaryDirectory() as folder:
         store=SessionStore(Path(folder))
-        backend=NeutralIntelligenceBackend() if profile=="neutral" else NeutralSceneBackend()
-        agent=(NeutralIntelligenceCandidate if profile=="neutral" else NeutralSceneCandidate)(backend,store,PERSONA)
+        backend={"neutral":NeutralIntelligenceBackend,"shipped":NeutralSceneBackend,"third_person":ThirdPersonBackend}[profile]()
+        agent=(NeutralSceneCandidate if profile=="shipped" else NeutralIntelligenceCandidate)(backend,store,PERSONA)
 
         def record(suite, case, sid, user, expected, world, criterion, do_simulate=False):
             before=deepcopy(world)
@@ -128,7 +129,7 @@ def run(profile, model, output, suite="all"):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
-    parser.add_argument("--profile",choices=("neutral","shipped"),required=True)
+    parser.add_argument("--profile",choices=("neutral","shipped","third_person"),required=True)
     parser.add_argument("--model",required=True)
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--suite",choices=("all","isolated","continuous"),default="all")
