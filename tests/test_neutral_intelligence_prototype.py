@@ -1,6 +1,6 @@
 """Contract checks for the isolated neutral intelligence prototype."""
 import unittest
-from ai_bridge.neutral_intelligence import native_history, NEUTRAL_ACTION, NEUTRAL_SCENE
+from ai_bridge.neutral_intelligence import native_history, NEUTRAL_ACTION, NEUTRAL_SCENE, operator_name, retained_operator_reports
 from tools.replay_neutral_intelligence import CONTINUOUS
 
 class IntelligencePrototypeTests(unittest.TestCase):
@@ -22,6 +22,19 @@ class IntelligencePrototypeTests(unittest.TestCase):
         self.assertIn("Never guess",NEUTRAL_ACTION)
         self.assertNotIn("frightened, guarded person",NEUTRAL_ACTION)
         self.assertIn("goals=[]",NEUTRAL_SCENE)
+    def test_reported_name_is_not_eli_identity(self):
+        self.assertEqual(operator_name(["My name is Alex.", "Call me Sam."]), "Sam")
+        self.assertIsNone(operator_name(['Eli said "My name is Alex."']))
+        self.assertIsNone(operator_name(["What is my name?"]))
+
+    def test_older_reports_keep_owner_and_omit_recent_duplicates(self):
+        state={"operator_transcript":["My name is Alex.","I have a radio.","I found a note."]}
+        recent=[{"speaker":"Operator","line":"I found a note."}]
+        self.assertEqual(retained_operator_reports(state,recent),[
+            {"speaker":"Operator","reported_words":"My name is Alex."},
+            {"speaker":"Operator","reported_words":"I have a radio."}])
+        self.assertEqual(retained_operator_reports({"operator_transcript":["x"*1500]},[]),[])
+
     def test_continuous_oracle(self):
         self.assertEqual(len(CONTINUOUS),24)
         self.assertEqual([p for _,p,_ in CONTINUOUS if p],[
