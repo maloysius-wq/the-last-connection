@@ -38,7 +38,7 @@ class ModelSupervisor:
         self.max_restarts = max_restarts
         self.lock = threading.RLock()
         self.state = dict(initial, acceleration=acceleration,
-                          gpu_active=acceleration.startswith("vulkan"),
+                          gpu_active=acceleration.startswith(("vulkan","inkwell-cuda")),
                           dialogue_state="ready", restarts=0, events=[])
         self._record("model_ready", pid=getattr(process, "pid", None))
 
@@ -82,7 +82,7 @@ class ModelSupervisor:
                 process, mode, failures = self.starter(lambda: game.poll() is not None)
                 with self.lock:
                     self.process = process
-                    self.state.update(acceleration=mode, gpu_active=mode.startswith("vulkan"),
+                    self.state.update(acceleration=mode, gpu_active=mode.startswith(("vulkan","inkwell-cuda")),
                                       dialogue_state="ready", failed_attempts=failures)
                 self._record("model_recovered", pid=getattr(process, "pid", None), acceleration=mode)
                 return

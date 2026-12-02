@@ -1,0 +1,79 @@
+name: Neutral Qwen focused memory retrieval (evaluation only)
+on:
+  push:
+    branches: [test/neutral-intelligence-retrieval]
+    paths:
+      - '.github/workflows/neutral_intelligence_retrieval.yml'
+      - 'tools/replay_neutral_intelligence.py'
+      - 'ai_bridge/neutral_intelligence.py'
+      - 'ai_bridge/neutral_scene.py'
+      - 'tests/test_neutral_intelligence_prototype.py'
+  workflow_dispatch:
+concurrency:
+  group: neutral-intelligence-retrieval-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - model: qwen3-4b-instruct-2507
+            profile: neutral
+            suite: isolated
+            url: https://huggingface.co/lmstudio-community/Qwen3-4B-Instruct-2507-GGUF/resolve/dc2e722/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+            sha256: 8cdb57cbb880d313736a9bc4e3d3d2485f145b5e19cf33783746e753e82641fc
+          - model: qwen3-4b-instruct-2507
+            profile: neutral
+            suite: continuous
+            url: https://huggingface.co/lmstudio-community/Qwen3-4B-Instruct-2507-GGUF/resolve/dc2e722/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+            sha256: 8cdb57cbb880d313736a9bc4e3d3d2485f145b5e19cf33783746e753e82641fc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate agent and regression tests
+        run: python -m unittest discover -s tests -v
+      - name: Download and verify pinned runtime and model
+        env:
+          MODEL_URL: ${{ matrix.url }}
+          MODEL_SHA: ${{ matrix.sha256 }}
+        run: |
+          curl --fail --location --retry 3 -o llama.tar.gz https://github.com/ggml-org/llama.cpp/releases/download/b12551/llama-b12551-bin-ubuntu-x64.tar.gz
+          echo 'dc171df9f533d4140959ca1a708ccfb8f30120346a1e6fd2236774f0eb509022  llama.tar.gz' | sha256sum -c -
+          mkdir -p llama
+          tar -xzf llama.tar.gz -C llama
+          curl --fail --location --retry 3 -o model.gguf "$MODEL_URL"
+          echo "$MODEL_SHA  model.gguf" | sha256sum -c -
+          stat -c '%s bytes' model.gguf
+      - name: Run isolated and continuous agent tests
+        env:
+          MODEL_NAME: ${{ matrix.model }}
+          PROFILE: ${{ matrix.profile }}
+          SUITE: ${{ matrix.suite }}
+        run: |
+          server=$(find llama -type f -name llama-server | head -n 1)
+          test -n "$server"
+          export LD_LIBRARY_PATH="$(dirname "$server"):${LD_LIBRARY_PATH:-}"
+          "$server" -m model.gguf --host 127.0.0.1 --port 8877 --alias tlc-eli -c 4096 -np 1 -ngl 0 --cache-ram 0 >server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:8877/health; then break; fi
+            kill -0 "$pid" || { cat server.log; exit 1; }
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8877/health
+          python -m tools.replay_neutral_intelligence --model "$MODEL_NAME" --profile "$PROFILE" --suite "$SUITE" --output report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: intelligence-${{ matrix.suite }}
+          path: |
+            report.json
+            server.log

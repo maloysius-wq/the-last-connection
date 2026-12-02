@@ -1,0 +1,311 @@
+name: Inkling integrated installer validation (no publication)
+
+on:
+  push:
+    branches: [test/inkling-installer]
+    paths:
+      - '.github/workflows/inkling_windows.yml'
+      - 'tools/smoke_inkling_windows.py'
+      - 'portable/**'
+      - 'ai_bridge/inkling_experiment.py'
+      - 'tests/test_inkling_windows.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: inkling-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run Python tests
+        run: python -m unittest discover -s tests -v
+      - name: Install Python packager
+        run: python -m pip install pyinstaller==6.16.0
+      - name: Package autonomous launcher and AI bridge on D-friendly local paths
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onedir --windowed --name TheLastConnection --paths . --add-data "data/characters/eli.json;data/characters" --add-data "data/characters/eli_54b8.json;data/characters" --add-data "data/characters/eli_grounded.json;data/characters" portable/launcher.py
+      - name: Package independent Windows updater helper
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed --name TheLastConnectionUpdater --paths . portable/updater.py
+          Copy-Item 'dist/TheLastConnectionUpdater.exe' 'dist/TheLastConnection/TheLastConnectionUpdater.exe' -Force
+          if (!(Test-Path 'dist/TheLastConnection/TheLastConnectionUpdater.exe')) { throw 'Missing updater helper' }
+          $updater = Join-Path (Get-Location).Path 'dist/TheLastConnection/TheLastConnectionUpdater.exe'
+          $proc = Start-Process -FilePath $updater -ArgumentList @('--help') -PassThru -Wait
+          if ($proc.ExitCode -ne 0) { throw "Packaged updater did not launch successfully: $($proc.ExitCode)" }
+      - uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.5.2
+          use-dotnet: false
+          include-templates: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned GLB conversion tools (build only)
+        shell: pwsh
+        run: |
+          for ($attempt=1; $attempt -le 3; $attempt++) {
+            npm install --prefix tools/eli_asset_tools --no-save --no-audit --no-fund --ignore-scripts --fetch-retries=1 --fetch-timeout=60000 @gltf-transform/core@4.2.1 @gltf-transform/extensions@4.2.1 @gltf-transform/functions@4.2.1 meshoptimizer@0.24.0
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 3) { throw 'Pinned conversion tools failed after three attempts' }
+            Start-Sleep -Seconds (5 * $attempt)
+          }
+      - name: Prepare pinned CC0 Eli asset
+        run: python tools/prepare_eli_asset.py
+      - name: Godot editor import (wait for Windows GUI process)
+        shell: pwsh
+        run: |
+          $godotExe = Get-ChildItem "$env:USERPROFILE\godot" -File -Filter 'Godot*_win64.exe' | Select-Object -First 1
+          if (!$godotExe) { throw "Godot Windows executable not found" }
+          $stdout = Join-Path $env:RUNNER_TEMP 'godot-import.out'
+          $stderr = Join-Path $env:RUNNER_TEMP 'godot-import.err'
+          $process = Start-Process -FilePath $godotExe.FullName -ArgumentList @('--headless', '--path', 'godot', '--import', '--quit') -PassThru -Wait -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          if (Test-Path $stdout) { Get-Content $stdout }
+          if (Test-Path $stderr) { Get-Content $stderr }
+          if ($process.ExitCode -ne 0) { throw "Godot import exited $($process.ExitCode)" }
+          if ((Select-String -Path $stdout,$stderr -Pattern "SCRIPT ERROR:|Parse Error:|Error importing" -Quiet)) { throw "Godot asset import reported a script or asset error" }
+          if (!(Test-Path "godot/art/characters/eli.glb.import")) { throw "Missing imported Eli model" }
+      - name: Export self-contained Windows game (wait and verify)
+        shell: pwsh
+        run: |
+          $godotExe = Get-ChildItem "$env:USERPROFILE\godot" -File -Filter 'Godot*_win64.exe' | Select-Object -First 1
+          if (!$godotExe) { throw "Godot Windows executable not found" }
+          $target = Join-Path (Get-Location).Path 'dist\TheLastConnection\TheLastConnectionGame.exe'
+          New-Item -ItemType Directory -Path (Split-Path $target) -Force | Out-Null
+          $stdout = Join-Path $env:RUNNER_TEMP 'godot-export.out'
+          $stderr = Join-Path $env:RUNNER_TEMP 'godot-export.err'
+          $arguments = @('--headless', '--path', 'godot', '--export-release', '"Windows Desktop"', ('"' + $target + '"'))
+          $process = Start-Process -FilePath $godotExe.FullName -ArgumentList $arguments -PassThru -Wait -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          if (Test-Path $stdout) { Get-Content $stdout }
+          if (Test-Path $stderr) { Get-Content $stderr }
+          if ($process.ExitCode -ne 0) { throw "Godot export exited $($process.ExitCode)" }
+          $game = Get-Item -LiteralPath $target -ErrorAction Stop
+          if ($game.PSIsContainer -or $game.Length -lt 1000000) { throw "Missing/invalid Godot exe: $($game.Length) bytes" }
+          Write-Host "Godot Windows executable exported: $($game.Length) bytes"
+      - name: Download pinned CPU and Vulkan llama.cpp Windows runtimes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $headers = @{ 'User-Agent' = 'TLC-portable'; Authorization = "Bearer $env:GH_TOKEN" }
+          # Pin both architectures to the same upstream build for predictable packaging.
+          $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/b12551' -Headers $headers
+          foreach ($backend in @('cpu', 'vulkan')) {
+            $name = "llama-b12551-bin-win-$backend-x64.zip"
+            $asset = $release.assets | Where-Object { $_.name -eq $name } | Select-Object -First 1
+            if (!$asset) { throw "Missing pinned upstream runtime: $name" }
+            $download = Join-Path $env:RUNNER_TEMP $name
+            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $download
+            $target = "dist/TheLastConnection/runtime/llama/$backend"
+            New-Item -ItemType Directory -Force -Path $target | Out-Null
+            Expand-Archive $download -DestinationPath $target -Force
+            $bin = Get-ChildItem $target -Recurse -Filter 'llama-server.exe' | Select-Object -First 1
+            if (!$bin) { throw "No llama-server.exe in $name" }
+            if ($bin.Directory.FullName -ne (Resolve-Path $target).Path) {
+              Copy-Item "$($bin.Directory.FullName)/*" $target -Recurse -Force
+            }
+            $server = Join-Path $target 'llama-server.exe'
+            if (!(Test-Path $server -PathType Leaf)) { throw "Missing $backend model server" }
+            $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $server))
+            if ($bytes.Length -lt 512 -or $bytes[0] -ne 77 -or $bytes[1] -ne 90) {
+              throw "Invalid $backend Windows model server (not a PE executable)"
+            }
+            Write-Host "$backend llama.cpp server packaged ($((Get-Item $server).Length) bytes)"
+          }
+      - name: Bundle separate checksum-pinned Inkling Windows runtimes
+        shell: pwsh
+        run: |
+          $hashes = @{ cpu='b69818710c098cb5bc8ea523916e9ea655d7247c1bd16a37853af6f81d5e018d'; vulkan='c46118e5519f1b5f3718f6326cf3fb68bfc1b7e0dfd103ee70ace4a95f086ad8' }
+          foreach ($mode in @('cpu','vulkan')) {
+            $name = "llama-b12927-bin-win-$mode-x64.zip"
+            $zip = Join-Path $env:RUNNER_TEMP $name
+            Invoke-WebRequest "https://github.com/ggml-org/llama.cpp/releases/download/b12927/$name" -OutFile $zip
+            if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hashes[$mode]) { throw 'Inkling runtime checksum mismatch' }
+            $extract = Join-Path $env:RUNNER_TEMP "inkling-$mode"
+            Expand-Archive $zip -DestinationPath $extract -Force
+            $server = Get-ChildItem $extract -Filter llama-server.exe -Recurse | Select-Object -First 1
+            if (!$server) { throw 'Missing Inkling server' }
+            $target = "dist/TheLastConnection/runtime/inkling/$mode"
+            New-Item -ItemType Directory -Force -Path $target | Out-Null
+            Copy-Item "$($server.Directory.FullName)/*" $target -Recurse -Force
+            if (!(Test-Path "$target/llama-server.exe")) { throw 'Missing separate runtime binary' }
+          }
+          Copy-Item 'portable/SETUP_INKLING.cmd','portable/setup_inkling.ps1','portable/CHOOSE_DIALOGUE_MODEL.cmd' 'dist/TheLastConnection/'
+      - name: Bundle fully offline microphone and Eli voice engines
+        shell: pwsh
+        run: |
+          # Whisper and Piper are pinned; no microphone bytes, dialogue or
+          # speech synthesis leave this machine after installation.
+          # Pinned upstream releases occasionally respond with a transient
+          # 502/503. Retry the SAME URL instead of changing Eli's voice or
+          # publishing a package with missing models.
+          function Get-PinnedAsset {
+            param(
+              [Parameter(Mandatory=$true, Position=0)][string]$Uri,
+              [Parameter(Mandatory=$true)][string]$OutFile
+            )
+            for ($attempt = 1; $attempt -le 4; $attempt++) {
+              try {
+                Invoke-WebRequest -Uri $Uri -OutFile $OutFile -ErrorAction Stop -TimeoutSec 180
+                if (!(Test-Path $OutFile -PathType Leaf) -or
+                    (Get-Item $OutFile).Length -eq 0) {
+                  throw 'Pinned asset download returned an empty file'
+                }
+                return
+              } catch {
+                if ($attempt -eq 4) { throw }
+                Remove-Item -LiteralPath $OutFile -ErrorAction SilentlyContinue
+                Write-Warning ("Pinned voice asset download attempt {0}/4 failed: {1}" -f $attempt, $_.Exception.Message)
+                Start-Sleep -Seconds (5 * $attempt)
+              }
+            }
+          }
+          $voiceRoot = 'dist/TheLastConnection/runtime/voice'
+          New-Item -ItemType Directory -Force -Path "$voiceRoot/whisper","$voiceRoot/piper" | Out-Null
+          $whisperArchive = Join-Path $env:RUNNER_TEMP 'whisper-bin-x64-v1.8.3.zip'
+          Get-PinnedAsset 'https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.3/whisper-bin-x64.zip' -OutFile $whisperArchive
+          $whisperExtract = Join-Path $env:RUNNER_TEMP 'tlc-whisper'
+          Expand-Archive $whisperArchive -DestinationPath $whisperExtract -Force
+          $whisperExe = Get-ChildItem $whisperExtract -Filter whisper-cli.exe -Recurse | Select-Object -First 1
+          if (!$whisperExe) { throw 'Pinned whisper.cpp archive did not contain whisper-cli.exe' }
+          Copy-Item "$($whisperExe.Directory.FullName)/*" "$voiceRoot/whisper/" -Recurse -Force
+          $piperArchive = Join-Path $env:RUNNER_TEMP 'piper_windows_amd64.zip'
+          Get-PinnedAsset 'https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip' -OutFile $piperArchive
+          $piperExtract = Join-Path $env:RUNNER_TEMP 'tlc-piper'
+          Expand-Archive $piperArchive -DestinationPath $piperExtract -Force
+          $piperExe = Get-ChildItem $piperExtract -Filter piper.exe -Recurse | Select-Object -First 1
+          if (!$piperExe) { throw 'Pinned Piper archive did not contain piper.exe' }
+          Copy-Item "$($piperExe.Directory.FullName)/*" "$voiceRoot/piper/" -Recurse -Force
+          # This pinned historic voice is compatible with Piper 2023.11.14.
+          # Its MODEL_CARD identifies Joe as CC0; do not substitute the newer
+          # 1.5+-format weights without upgrading the synthesizer first.
+          $joeBase = 'https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/joe/medium'
+          Get-PinnedAsset "$joeBase/en_US-joe-medium.onnx" -OutFile "$voiceRoot/piper/en_US-joe-medium.onnx"
+          Get-PinnedAsset "$joeBase/en_US-joe-medium.onnx.json" -OutFile "$voiceRoot/piper/en_US-joe-medium.onnx.json"
+          Get-PinnedAsset "$joeBase/MODEL_CARD" -OutFile "$voiceRoot/piper/JOE_MODEL_CARD.txt"
+          Get-PinnedAsset 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin' -OutFile "$voiceRoot/whisper/ggml-tiny.en-q5_1.bin"
+          Get-PinnedAsset 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.8.3/LICENSE' -OutFile "$voiceRoot/whisper/WHISPER_LICENSE.txt"
+          Get-PinnedAsset 'https://raw.githubusercontent.com/rhasspy/piper/2023.11.14-2/LICENSE.md' -OutFile "$voiceRoot/piper/PIPER_LICENSE.txt"
+          foreach ($name in @("$voiceRoot/whisper/whisper-cli.exe", "$voiceRoot/piper/piper.exe")) {
+            if (!(Test-Path $name -PathType Leaf)) { throw "Missing voice executable: $name" }
+            $bin = [System.IO.File]::ReadAllBytes((Resolve-Path $name))
+            if ($bin.Length -lt 512 -or $bin[0] -ne 77 -or $bin[1] -ne 90) {
+              throw "Invalid PE voice executable: $name"
+            }
+          }
+          if ((Get-Item "$voiceRoot/whisper/ggml-tiny.en-q5_1.bin").Length -lt 20000000) { throw 'Missing tiny.en speech recognizer model' }
+          if ((Get-Item "$voiceRoot/piper/en_US-joe-medium.onnx").Length -lt 20000000) { throw 'Missing Joe synthesis model' }
+          if ((Get-Item "$voiceRoot/piper/en_US-joe-medium.onnx.json").Length -lt 200) { throw 'Piper synthesis metadata missing' }
+          Write-Host 'Offline voice executables and two voice models packaged.'
+
+      - name: Smoke-test native Piper WAV output on Windows
+        shell: pwsh
+        run: |
+          $voiceRoot = Join-Path (Get-Location).Path 'dist/TheLastConnection/runtime/voice'
+          $exe = Join-Path $voiceRoot 'piper/piper.exe'
+          $model = Join-Path $voiceRoot 'piper/en_US-joe-medium.onnx'
+          $output = Join-Path $env:RUNNER_TEMP 'tlc-eli-smoke.wav'
+          'Eli here. Can you hear me?' | & $exe --model $model --output_file $output
+          if ($LASTEXITCODE -ne 0) { throw "Piper failed with code $LASTEXITCODE" }
+          if (!(Test-Path $output)) { throw "Piper produced no WAV" }
+          $audio = [System.IO.File]::ReadAllBytes($output)
+          if ($audio.Length -lt 2048 -or
+              [Text.Encoding]::ASCII.GetString($audio, 0, 4) -ne 'RIFF' -or
+              [Text.Encoding]::ASCII.GetString($audio, 8, 4) -ne 'WAVE') {
+            throw 'Piper produced an invalid or empty WAV'
+          }
+          # Feed the generated speech into the shipped Whisper model to
+          # verify both portable native executables and model formats, not
+          # merely their downloaded file sizes.
+          $whisperExe = Join-Path $voiceRoot 'whisper/whisper-cli.exe'
+          $whisperModel = Join-Path $voiceRoot 'whisper/ggml-tiny.en-q5_1.bin'
+          $resampled = Join-Path $env:RUNNER_TEMP 'tlc-whisper-sample.wav'
+          $transcript = Join-Path $env:RUNNER_TEMP 'tlc-whisper-check'
+          $py = 'import wave,audioop,sys; r=wave.open(sys.argv[1],"rb"); f=r.readframes(r.getnframes()); b,_=audioop.ratecv(f,2,r.getnchannels(),r.getframerate(),16000,None); w=wave.open(sys.argv[2],"wb"); w.setnchannels(r.getnchannels()); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b); w.close()'
+          & python -c $py $output $resampled
+          if ($LASTEXITCODE -ne 0) { throw 'Could not convert Piper audio for Whisper verification' }
+          & $whisperExe -m $whisperModel -f $resampled -l en -nt -np -otxt -of $transcript
+          if ($LASTEXITCODE -ne 0) { throw "whisper-cli failed with exit code $LASTEXITCODE" }
+          if (!(Test-Path "$transcript.txt")) { throw 'Whisper did not produce a transcript file' }
+          Remove-Item $output,$resampled,"$transcript.txt" -Force
+          Write-Host 'Piper spoke and whisper.cpp transcribed completely offline on Windows.'
+
+      - name: Include portable guide and exact version metadata
+        shell: pwsh
+        run: |
+          @{"tag" = "portable-$env:GITHUB_SHA"; "commit" = "$env:GITHUB_SHA"; "channel" = "$env:GITHUB_REF_NAME"} | ConvertTo-Json -Compress | Set-Content -Encoding utf8 'dist/TheLastConnection/build-info.json'
+          Copy-Item 'portable/README.md' 'dist/TheLastConnection/READ_ME_FIRST.md'
+          Copy-Item 'portable/SETUP_CHATTERBOX_NANO.cmd','portable/SETUP_CHATTERBOX_NANO_CUDA.cmd','portable/setup_nano.ps1','portable/nano_voice_worker.py','portable/SETUP_NATIVE_NANO.cmd','portable/SETUP_NATIVE_NANO_VULKAN.cmd','portable/setup_native_nano.ps1' 'dist/TheLastConnection/'
+          Set-Content -Encoding ascii -Path 'dist/TheLastConnection/portable-build.txt' -Value "No AI model bundled. First launch selects an existing GGUF or downloads Qwen3 Q4_K_M (~2.5GB) into models/ with approval. GPU Vulkan is tried first, CPU fallback included."
+          New-Item -ItemType Directory -Force -Path 'dist/TheLastConnection/LICENSES' | Out-Null
+          Invoke-WebRequest 'https://raw.githubusercontent.com/ggml-org/llama.cpp/master/LICENSE' -OutFile 'dist/TheLastConnection/LICENSES/llama.cpp-MIT.txt'
+          Invoke-WebRequest 'https://raw.githubusercontent.com/godotengine/godot/master/LICENSE.txt' -OutFile 'dist/TheLastConnection/LICENSES/Godot-MIT.txt'
+          if (!(Test-Path 'dist/TheLastConnection/TheLastConnection.exe')) { throw 'Missing launcher' }
+          if (!(Test-Path 'dist/TheLastConnection/TheLastConnectionUpdater.exe')) { throw 'Missing updater' }
+          if (!(Test-Path 'dist/TheLastConnection/build-info.json')) { throw 'Missing version metadata' }
+          foreach ($backend in @('cpu','vulkan')) {
+            if (!(Test-Path "dist/TheLastConnection/runtime/llama/$backend/llama-server.exe")) { throw "Missing $backend model runtime" }
+          }
+          $game = Get-Item -LiteralPath 'dist/TheLastConnection/TheLastConnectionGame.exe' -Force -ErrorAction Stop
+          if ($game.PSIsContainer -or $game.Length -lt 1000000) { throw "Exported game exe is missing or invalid: $($game.Length) bytes" }
+          # Windows export template can retain the Hidden file attribute; ensure
+          # artifact upload includes the executable rather than silently skipping it.
+          Write-Host "Exported game: $($game.FullName) ($($game.Length) bytes), attributes $($game.Attributes)"
+          $game.Attributes = $game.Attributes -band (-bnot [System.IO.FileAttributes]::Hidden)
+          if (!(Test-Path -PathType Leaf 'dist/TheLastConnection/TheLastConnectionGame.exe')) { throw 'Game exe disappeared before upload' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TheLastConnection-Inkling-INSTALLER-Windows
+          path: dist/TheLastConnection
+          retention-days: 90
+          if-no-files-found: error
+          include-hidden-files: true
+  native-inference:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate code
+        run: python -m unittest discover -s tests -v
+      - name: Download exact validated model and Windows CPU runtime
+        shell: pwsh
+        run: |
+          $zip = 'llama-win.zip'
+          Invoke-WebRequest 'https://github.com/ggml-org/llama.cpp/releases/download/b12927/llama-b12927-bin-win-cpu-x64.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'b69818710c098cb5bc8ea523916e9ea655d7247c1bd16a37853af6f81d5e018d') { throw 'Runtime checksum mismatch' }
+          Expand-Archive $zip -DestinationPath llama-win
+          New-Item -ItemType Directory -Path models -Force | Out-Null
+          $model = 'models/Inkling-2-Mini-UD-IQ2_XXS.gguf'
+          & curl.exe --fail --location --retry 3 --output $model 'https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/19bf97a/Inkling-2-Mini-UD-IQ2_XXS.gguf'
+          if ($LASTEXITCODE -ne 0) { throw 'Model download failed' }
+          if ((Get-FileHash $model -Algorithm SHA256).Hash.ToLowerInvariant() -ne '2f953a44281cf861b19ccfdb2ce65f7648e1e92bda4af3729893604fd907c544') { throw 'Model checksum mismatch' }
+          $server = Get-ChildItem llama-win -Filter llama-server.exe -Recurse | Select-Object -First 1
+          if (!$server) { throw 'Server not found' }
+          New-Item -ItemType Directory -Path runtime/inkling/cpu -Force | Out-Null
+          Copy-Item "$($server.Directory.FullName)/*" runtime/inkling/cpu -Recurse -Force
+      - name: Exercise actual launcher-selected Inkling backend on Windows CPU
+        shell: pwsh
+        run: |
+          python -m tools.smoke_inkling_windows
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inkling-native-windows-diagnostics
+          path: |
+            inkling-windows-report.json
+            inkling-windows-server.log
+          if-no-files-found: warn

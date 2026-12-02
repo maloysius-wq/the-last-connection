@@ -326,13 +326,19 @@ class NeutralSceneBackend(RecoveryBackend):
         self.last_model_calls = 0
         self.last_plan_trace = {}
 
+    def _scene_proposal(self, messages):
+        return super().plan_goals(messages)
+
+    def _action_proposal(self, messages):
+        return super().plan_goals(messages)
+
     def plan_goals(self, messages, *, on_speech=None):
         self.last_model_calls = 0
         self.last_plan_trace = {}
         try:
             supplied = json.loads(messages[-1]["content"])
         except (KeyError, TypeError, ValueError):
-            scene = super().plan_goals(messages)
+            scene = self._scene_proposal(messages)
             self.last_model_calls = 1
             self.last_plan_trace = {"scene_author": scene}
             return scene
@@ -360,7 +366,7 @@ class NeutralSceneBackend(RecoveryBackend):
                     "identified prior statement, acknowledge verified repetition, answer the "
                     "latest question, and distinguish speculation from facts. Do not deny "
                     "the recorded statement or blame Operator for it.")
-            scene = super().plan_goals(messages)
+            scene = self._scene_proposal(messages)
             self.last_model_calls = 1
             if not isinstance(scene, dict):
                 scene = {"kind": "clarify", "speech": "I'm not sure I understand. Could you explain that a little more?",
@@ -382,7 +388,7 @@ class NeutralSceneBackend(RecoveryBackend):
                          "\nYour draft repeated a previous Eli reply or contradicted the transcript. Answer ONLY the latest "
                         "Operator line with a new, relevant response. Own your prior words; "
                         "do not attribute them to Operator. Conversation only, goals=[].")
-                    revised = super().plan_goals(repair)
+                    revised = self._scene_proposal(repair)
                     self.last_model_calls += 1
                     self.last_plan_trace["repeat_repair"] = revised
                     if (isinstance(revised, dict) and revised.get("kind") in ("conversation", "clarify")
@@ -461,7 +467,7 @@ class NeutralSceneBackend(RecoveryBackend):
             {"role": "system", "content": ACTION_ONLY_CONTRACT},
             {"role": "user", "content": json.dumps(context, ensure_ascii=False, separators=(",", ":"))},
         ]
-        action_plan = super().plan_goals(action_messages)
+        action_plan = self._action_proposal(action_messages)
         self.last_model_calls += 1
         # Repair only information unambiguous from the current request or
         # confirmed engine clue; never invent an action target or code.

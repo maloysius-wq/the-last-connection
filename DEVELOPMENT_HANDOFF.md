@@ -1,12 +1,18 @@
 # DEVELOPMENT HANDOFF — The Last Connection
 
-Updated: 2026-12-01
+Updated: 2026-12-02
 
 ## Product
 
 First-person psychological horror surveillance game. Player communicates with Eli, a trapped AI-controlled person, using typed or spoken messages. The game uses local inference and the engine owns physical reality.
 
 ## Current status (read this before historical entries)
+
+### December 2 experimental Inkling / Inkwell status (not production)
+
+Stable release remains portable-39a2a0eebb5facabf5bf53543ec881d8bd29d398. Inkling IQ2_XXS with llama.cpp b12927: real model regression 46911449972 46/46 exact plans and usable replies; integrated Windows installer run 46932335963 succeeded (556 Python tests, Windows export, 5/5 native CPU scenarios). CPU response times are not playable. No production promotion. Inkwell v0.1.3 is Linux-only; actual WSL2 GTX 1060 inference and shared voice/Godot VRAM remain untested. Grammar-free proxy 46934481980 (562 tests) and syntax-retry proxy 46941088793 (565 tests) each completed six of seven scenarios then failed remote radio ownership formatting, despite relevant raw speech. Do not weaken engine validation or parse arbitrary prose as a physical plan.
+
+Native grammar candidate on test/inkwell-acceleration: experiments/inkwell/tlc_goal_grammar.rs fixed-order finite-state grammar; apply_grammar.py patches exact upstream b262f85713fa67085b1a1ac1ca46f7b727eb762c. Masks invalid tokens before sampling; bounded goal list and enums; conversation/clarify require no goals, action requires goals. Still client-validated; schema and world validators unchanged. Explicit tlc_goal_grammar request and response acknowledgement; InkwellGrammarBackend / inkwell_grammar replay profile, no retry. New workflow inkwell_grammar.yml runs standalone Rust tests, patch application, Python tests and attempts Pascal CUDA compilation without hardware execution. Need confirm run creation and successful build; no real GPU or semantics evidence yet. Grammar fixed ordering and whitespace restrictions, final client validation, host sampling overhead and rebuild without optional CuAssembler optimization are known trade-offs. No automatic WSL provisioning, no native Windows Inkwell, no packaged game integration yet. Do not publish as stable until validated and opt-in hardware path tested. No scheduled/background tasks.
 
 ### December 1 post-promotion playtest: speaker and object provenance
 
