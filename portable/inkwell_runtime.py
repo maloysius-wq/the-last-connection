@@ -6,6 +6,8 @@ modifications, package installation, or fallback to a different runtime.
 from pathlib import Path
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 import sys
 import time
@@ -31,8 +33,11 @@ def decode_wsl(data):
         return data.decode("utf-16-le").replace("\ufeff","").strip()
     return data.decode("utf-8",errors="replace").strip()
 
-def wsl(distro,*args,timeout=30):
-    command=["wsl.exe","--distribution",distro,"--exec",*args]
+def wsl(distro,*args,timeout=30,user=None):
+    command=["wsl.exe","--distribution",distro]
+    if user:
+        command.extend(["--user",user])
+    command.extend(["--exec",*args])
     result=subprocess.run(command,capture_output=True,timeout=timeout,
                           creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
     if result.returncode:
@@ -97,6 +102,21 @@ def choose_existing_distro(base, preferred=None, *, distros=None, check=None):
     return selected,check(selected,folder)
 
 
+
+def wsl_gpu_snapshot(distro):
+    probe=wsl(distro,"bash","-lc","test -x /usr/lib/wsl/lib/nvidia-smi && echo yes || echo no")
+    command="/usr/lib/wsl/lib/nvidia-smi" if probe=="yes" else "nvidia-smi"
+    output=wsl(distro,command,"--query-gpu=index,memory.total,memory.used,memory.free",
+               "--format=csv,noheader,nounits",timeout=15)
+    rows=[]
+    for line in output.splitlines():
+        index,total,used,free=(int(value.strip()) for value in line.split(","))
+        rows.append({"index":index,"total_mib":total,"used_mib":used,"free_mib":free})
+    if not rows:
+        raise RuntimeError("WSL did not report an NVIDIA GPU. Update the Windows NVIDIA driver with WSL support.")
+    return rows
+
+
 def choose_cache_budget(devices):
     # Conservative starting point, not a hard VRAM allocation limit. Refuse
     # unsupported hardware instead of silently falling back to CPU.
@@ -152,7 +172,7 @@ def start_inkwell_server(base, model, config, log, *, progress=lambda message:No
         raise RuntimeError("Selected WSL distribution is no longer available.")
     runtime=preflight(distro,folder)
     model_path=wsl(distro,"wslpath","-a",str(model))
-    cap=choose_cache_budget(gpu_snapshot())
+    cap=choose_cache_budget(wsl_gpu_snapshot(distro))
     token=uuid.uuid4().hex
     args=build_wsl_command(distro,runtime,model_path,cap,token)
     # The standalone test has a 120-minute ceiling; gameplay can last longer.
