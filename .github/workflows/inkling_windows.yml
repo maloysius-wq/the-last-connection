@@ -1,8 +1,8 @@
-name: Inkling experimental Windows build and native inference smoke (no publication)
+name: Inkling integrated installer validation (no publication)
 
 on:
   push:
-    branches: [test/inkling-windows]
+    branches: [test/inkling-installer]
     paths:
       - '.github/workflows/inkling_windows.yml'
       - 'tools/smoke_inkling_windows.py'
@@ -53,7 +53,14 @@ jobs:
         with:
           node-version: '22'
       - name: Install pinned GLB conversion tools (build only)
-        run: npm install --prefix tools/eli_asset_tools --no-save --no-audit --no-fund --ignore-scripts @gltf-transform/core@4.2.1 @gltf-transform/extensions@4.2.1 @gltf-transform/functions@4.2.1 meshoptimizer@0.24.0
+        shell: pwsh
+        run: |
+          for ($attempt=1; $attempt -le 3; $attempt++) {
+            npm install --prefix tools/eli_asset_tools --no-save --no-audit --no-fund --ignore-scripts --fetch-retries=1 --fetch-timeout=60000 @gltf-transform/core@4.2.1 @gltf-transform/extensions@4.2.1 @gltf-transform/functions@4.2.1 meshoptimizer@0.24.0
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 3) { throw 'Pinned conversion tools failed after three attempts' }
+            Start-Sleep -Seconds (5 * $attempt)
+          }
       - name: Prepare pinned CC0 Eli asset
         run: python tools/prepare_eli_asset.py
       - name: Godot editor import (wait for Windows GUI process)
@@ -134,7 +141,7 @@ jobs:
             Copy-Item "$($server.Directory.FullName)/*" $target -Recurse -Force
             if (!(Test-Path "$target/llama-server.exe")) { throw 'Missing separate runtime binary' }
           }
-          Copy-Item 'portable/SETUP_INKLING.cmd','portable/setup_inkling.ps1' 'dist/TheLastConnection/'
+          Copy-Item 'portable/SETUP_INKLING.cmd','portable/setup_inkling.ps1','portable/CHOOSE_DIALOGUE_MODEL.cmd' 'dist/TheLastConnection/'
       - name: Bundle fully offline microphone and Eli voice engines
         shell: pwsh
         run: |
@@ -259,7 +266,7 @@ jobs:
           if (!(Test-Path -PathType Leaf 'dist/TheLastConnection/TheLastConnectionGame.exe')) { throw 'Game exe disappeared before upload' }
       - uses: actions/upload-artifact@v4
         with:
-          name: TheLastConnection-Inkling-EXPERIMENTAL-Windows
+          name: TheLastConnection-Inkling-INSTALLER-Windows
           path: dist/TheLastConnection
           retention-days: 90
           if-no-files-found: error
