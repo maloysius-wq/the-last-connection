@@ -32,6 +32,7 @@ from portable.runtime import (RuntimeSetupError, download_default_model, runtime
                               start_model_server, MODEL_FILENAME, INKLING_PROFILE,
                               INKLING_MODEL_FILENAME, is_gguf)
 from portable.update_service import UpdateService, TAG_RE
+from portable.model_upgrade import choose_upgrade, restore_previous_profile, write_config_atomic
 from http.server import ThreadingHTTPServer
 
 
@@ -59,7 +60,7 @@ def find_gguf_candidates(base: Path, extra_roots: tuple[Path, ...] = ()) -> list
         if root.is_dir():
             try:
                 matches.extend(p.resolve() for p in root.rglob("*.gguf")
-                               if p.is_file() and not any(
+                               if p.is_file() and p.name != INKLING_MODEL_FILENAME and not any(
                                    part.lower().startswith("chatterbox-nano") for part in p.relative_to(root).parts))
             except (OSError, PermissionError):
                 continue
@@ -167,7 +168,7 @@ def dialogue_agent_type(backend):
     return RecoveryAgent if isinstance(backend, RecoveryBackend) else Agent
 
 
-def warm_dialogue(messages=None) -> dict:
+def warm_dialogue(messages=None, *, inkling=False) -> dict:
     """Exercise actual local token generation, never a player/session turn."""
     started = time.monotonic()
     payload = {"model": "tlc-eli", "messages": [
@@ -177,11 +178,13 @@ def warm_dialogue(messages=None) -> dict:
         # Prime the actual production static prefix instead of a tiny unrelated
         # greeting. A discarded token never enters player conversation history.
         payload.update(messages=messages, cache_prompt=True, n_cache_reuse=64)
+    if inkling:
+        payload.update(max_tokens=32, chat_template_kwargs={"reasoning_effort": "none"})
     req = request.Request("http://127.0.0.1:8877/v1/chat/completions",
                           json.dumps(payload).encode("utf-8"),
                           {"Content-Type": "application/json"}, method="POST")
     try:
-        with request.urlopen(req, timeout=60 if messages else 20) as response:
+        with request.urlopen(req, timeout=180 if inkling else (60 if messages else 20)) as response:
             reply = json.loads(response.read(64_000))
         if not reply.get("choices") or int(reply.get("usage", {}).get("completion_tokens", 0)) < 1:
             raise ValueError("No generated token confirmed")
@@ -416,16 +419,17 @@ def main() -> int:
     game = base / "TheLastConnectionGame.exe"
     if not game.is_file():
         raise PortableSetupError("TheLastConnectionGame.exe is missing. Re-extract the complete portable ZIP.")
-    # Resolve available GPU and CPU runtime binaries before loading a model.
+    # Keep the prior profile on disk until the chosen model and voice have initialized.
+    saved_config = dict(config)
+    if sys.platform == "win32":
+        config = choose_upgrade(base, config, force="--choose-dialogue" in sys.argv)
     inkling = config.get("dialogue_profile") == INKLING_PROFILE
     runtime_candidates(base, config.get("acceleration", "auto"), inkling=inkling)
     if inkling:
         model = select_inkling_model(base, config)
     else:
         model = choose_or_install_model(base, config)
-        if config.get("model_path") != str(model):
-            config["model_path"] = str(model)
-            config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+        config["model_path"] = str(model)
 
     if not _available_port(8877) or not _available_port(8765):
         raise PortableSetupError("Another program is using a required local port (8877 or 8765). Close the other process and retry.")
@@ -479,7 +483,7 @@ def main() -> int:
         agent = agent_type(backend, SessionStore(saves / "sessions"),
                            resource_directory() / "data" / "characters" / "eli.json")
         dialogue_warmup = {"status": "skipped"}
-        if config.get("dialogue_warmup", True) is not False:
+        if inkling or config.get("dialogue_warmup", True) is not False:
             warm_result = {}
             def run_warmup():
                 if experimental_dialogue:
@@ -489,7 +493,7 @@ def main() -> int:
                 else:
                     # Match the old short, uncached startup probe; no production
                     # context priming, explicit KV shifts or speculative speech.
-                    warm_result.update(warm_dialogue())
+                    warm_result.update(warm_dialogue(inkling=True) if inkling else warm_dialogue())
             worker = threading.Thread(target=run_warmup, daemon=True)
             worker.start()
             while worker.is_alive():
@@ -525,6 +529,11 @@ def main() -> int:
             return 1
         if server_proc.poll() is not None:
             raise PortableSetupError("Dialogue server exited during voice initialization. See logs/llama-server.log.")
+        # Only persist the selection after successful local initialization.
+        if inkling and dialogue_warmup.get("status") != "ready":
+            raise PortableSetupError("Inkling did not pass its startup inference probe. The previous configuration is preserved.")
+        if config != saved_config:
+            write_config_atomic(config_path, config)
         loading_notice("Opening the game...")
         if splash:
             splash.destroy()
@@ -618,7 +627,7 @@ def run_logged():
             code = main()
         except Exception as exc:
             logging.exception("Launcher failed")
-            notify(f"Local game runtime failed:\n\n{exc}\n\nSee logs/launcher.log.", error=True)
+            notify(f"Local game runtime failed:\n\n{exc}\n\nSee logs/launcher.log.\nUse the Choose Dialogue Model shortcut to restore the previous model.", error=True)
         finally:
             logging.info("Launcher exiting: %s", exit_status(code))
             faulthandler.disable()
