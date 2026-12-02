@@ -4,6 +4,9 @@ on:
     branches: [test/inkwell-acceleration]
     paths:
       - 'experiments/inkwell/**'
+      - 'ai_bridge/inkwell_experiment.py'
+      - 'tools/replay_neutral_intelligence.py'
+      - 'tests/test_inkwell_experiment.py'
       - '.github/workflows/inkwell_grammar.yml'
   workflow_dispatch:
 permissions:
