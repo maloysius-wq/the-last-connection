@@ -50,6 +50,40 @@ class InkwellTests(unittest.TestCase):
         body={"choices":[{"message":{"content":"not JSON"},"finish_reason":"stop"}]}
         with self.assertRaises(BackendUnavailable):
             InkwellTransport(opener=lambda *a,**k:Response(json.dumps(body).encode())).plan_goals([{"role":"system","content":"Eli"}])
+    def test_single_format_retry_preserves_request(self):
+        calls=[]
+        original=[{"role":"system","content":"Eli"},{"role":"user","content":"Can you see my radio?"}]
+        def opener(req,timeout):
+            payload=json.loads(req.data)
+            calls.append(payload)
+            content="I can't see your radio." if len(calls)==1 else json.dumps(GOOD)
+            return Response(json.dumps({"choices":[{"message":{"content":content},"finish_reason":"stop"}]}).encode())
+        self.assertEqual(InkwellTransport(opener=opener).plan_goals(original),GOOD)
+        self.assertEqual(len(calls),2)
+        self.assertEqual(calls[1]["messages"][-1],original[-1])
+        self.assertIn("FORMAT CORRECTION",calls[1]["messages"][0]["content"])
+        self.assertNotIn("I can't see your radio.",json.dumps(calls[1]))
+        self.assertEqual(original[0]["content"],"Eli")
+
+    def test_no_retry_on_contradiction_or_truncation(self):
+        for content,finish in [(json.dumps(dict(GOOD,goals=ACTION["goals"])),"stop"),(json.dumps(GOOD),"length")]:
+            calls=[]
+            def opener(req,timeout):
+                calls.append(req)
+                return Response(json.dumps({"choices":[{"message":{"content":content},"finish_reason":finish}]}).encode())
+            with self.assertRaises(BackendUnavailable):
+                InkwellTransport(opener=opener).plan_goals([{"role":"system","content":"Eli"},{"role":"user","content":"Hello"}])
+            self.assertEqual(len(calls),1)
+
+    def test_retry_exhausted_does_not_salvage_text(self):
+        calls=[]
+        def opener(req,timeout):
+            calls.append(req)
+            return Response(json.dumps({"choices":[{"message":{"content":"plain speech"},"finish_reason":"stop"}]}).encode())
+        with self.assertRaises(BackendUnavailable):
+            InkwellTransport(opener=opener).plan_goals([{"role":"system","content":"Eli"},{"role":"user","content":"Hello"}])
+        self.assertEqual(len(calls),2)
+
     def test_wsl_arguments_and_bounds(self):
         cmd=build_wsl_command("Ubuntu","/mnt/d/Game Folder/runtime/inkwell","/mnt/d/Game Folder/models/test.gguf",3584)
         self.assertEqual(cmd[:5],["wsl.exe","--distribution","Ubuntu","--exec","bash"])
