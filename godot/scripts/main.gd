@@ -53,6 +53,8 @@ func _append_transcript(line: String) -> void:
 const WorldScript = preload("res://scripts/world.gd")
 
 var world # Concrete world.gd instance; dynamic type allows its custom signals and methods.
+var world_monitor: SubViewportContainer
+var world_viewport: SubViewport
 var input: LineEdit
 var log_view: RichTextLabel
 var status: Label
@@ -192,17 +194,23 @@ func _build_ui() -> void:
     cam_title.add_theme_color_override("font_color", Color("aec7d5"))
     left.add_child(cam_title)
 
-    var monitor := SubViewportContainer.new()
-    monitor.stretch = true
-    monitor.size_flags_vertical = Control.SIZE_EXPAND_FILL
-    left.add_child(monitor)
-    var viewport := SubViewport.new()
-    viewport.size = Vector2i(960, 600)
-    viewport.own_world_3d = true
-    viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-    monitor.add_child(viewport)
+    world_monitor = SubViewportContainer.new()
+    world_monitor.stretch = true
+    world_monitor.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    world_monitor.size_flags_vertical = Control.SIZE_EXPAND_FILL
+    left.add_child(world_monitor)
+    world_viewport = SubViewport.new()
+    world_viewport.size = Vector2i(960, 600)
+    world_viewport.own_world_3d = true
+    world_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+    world_monitor.add_child(world_viewport)
+    # Keep the render target pixel dimensions identical to the visible camera
+    # panel. This lets Camera3D recompute its projection at every window size
+    # instead of scaling a fixed 960x600 image into a differently shaped panel.
+    world_monitor.resized.connect(_sync_world_viewport_size)
+    call_deferred("_sync_world_viewport_size")
     world = WorldScript.new()
-    viewport.add_child(world)
+    world_viewport.add_child(world)
 
     audio_link_status = Label.new()
     audio_link_status.text = "AUDIO LINK: CONNECTING       ◦       VIDEO FEED: ACTIVE"
@@ -314,6 +322,19 @@ func _build_ui() -> void:
     new_game.focus_mode = Control.FOCUS_NONE
     new_game.pressed.connect(_new_game)
     right.add_child(new_game)
+
+func _world_viewport_target_size(container_size: Vector2) -> Vector2i:
+    return Vector2i(maxi(2, roundi(container_size.x)),
+        maxi(2, roundi(container_size.y)))
+
+
+func _sync_world_viewport_size() -> void:
+    if not is_instance_valid(world_monitor) or not is_instance_valid(world_viewport):
+        return
+    var target_size := _world_viewport_target_size(world_monitor.size)
+    if world_viewport.size != target_size:
+        world_viewport.size = target_size
+
 
 func _message(speaker: String, text: String, emotion: String = "calm", prefetch_id: String = "") -> void:
     var line := "[" + speaker + "] " + text + "\n\n"
