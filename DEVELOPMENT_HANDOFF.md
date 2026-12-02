@@ -8,6 +8,18 @@ First-person psychological horror surveillance game. Player communicates with El
 
 ## Current status (read this before historical entries)
 
+### December 2 user-reported Inkwell first-run blocker and guided setup
+
+Latest production release portable-2bc7d1c7a13bfd6c7f97098bfba518aadfde2b22 published successfully. User selected Inkling + Inkwell and received "No existing WSL2 distribution." This is an expected prerequisite gap in the first release, not a model or GTX 1060 failure. Current production code only detects existing distros and stops.
+
+Fix branch fix/inkwell-wsl-first-run adds a consent-based setup wizard:
+- If no supported Ubuntu distro exists, ask before starting elevated wsl.exe --install --distribution Ubuntu-22.04 --location <game-parent>-WSL-Ubuntu2204 --no-launch. Windows UAC approval and a possible reboot are explicit; WSL data is on the same drive as the game.
+- After reboot, user opens Ubuntu once and creates a Linux username/password. If not initialized, game opens a visible terminal and defers model download.
+- Once initialized, verify WSL GPU passthrough through /usr/lib/wsl/lib/nvidia-smi; use WSL-side VRAM measurements.
+- With explicit consent, install only NVIDIA cuda-libraries-12-6 via the official signed CUDA apt repo. Do NOT install cuda, cuda-12-6, cuda-runtime-12-6, cuda-drivers, or Linux display/kernel drivers. NVIDIA documents cuda-libraries-12-6 as runtime CUDA library packages only; WSL maps the Windows NVIDIA driver into Linux.
+- Only after WSL2, host-driver GPU passthrough, CUDA 12 libraries and runtime preflight pass does the existing installer offer the 8.49 GB model. Decline/setup stage returns unchanged config and previous model. Native Vulkan remains available.
+- portable/inkwell_setup.py, portable/inkwell_runtime.py, portable/model_upgrade.py, README and new tests changed. Need verify Python/Godot/Windows package CI, inspect any failures, then PR. No local WSL/GPU test possible from GitHub hosted runners. After publication user will need to approve WSL install, restart if asked, create Ubuntu credentials, and approve CUDA runtime packages. Actual GTX 1060 inference remains unverified.
+
 ### December 2 experimental Inkling / Inkwell status (not production)
 
 Stable release remains portable-39a2a0eebb5facabf5bf53543ec881d8bd29d398. Inkling IQ2_XXS with llama.cpp b12927: real model regression 46911449972 46/46 exact plans and usable replies; integrated Windows installer run 46932335963 succeeded (556 Python tests, Windows export, 5/5 native CPU scenarios). CPU response times are not playable. No production promotion. Inkwell v0.1.3 is Linux-only; actual WSL2 GTX 1060 inference and shared voice/Godot VRAM remain untested. Grammar-free proxy 46934481980 (562 tests) and syntax-retry proxy 46941088793 (565 tests) each completed six of seven scenarios then failed remote radio ownership formatting, despite relevant raw speech. Do not weaken engine validation or parse arbitrary prose as a physical plan.
