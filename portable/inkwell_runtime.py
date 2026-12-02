@@ -38,11 +38,17 @@ def wsl(distro,*args,timeout=30,user=None):
     return decode_wsl(result.stdout)
 
 def available_distros():
-    result=subprocess.run(["wsl.exe","--list","--quiet"],capture_output=True,timeout=20,
-                          creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    try:
+        result=subprocess.run(["wsl.exe","--list","--quiet"],capture_output=True,timeout=20,
+                              creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    except (OSError,subprocess.TimeoutExpired):
+        return []
     if result.returncode:
         return []
-    return [line.strip() for line in decode_wsl(result.stdout).splitlines() if line.strip()]
+    lines=[line.strip() for line in decode_wsl(result.stdout).splitlines() if line.strip()]
+    if any("no installed distributions" in line.lower() for line in lines):
+        return []
+    return [line for line in lines if not line.lower().startswith("windows subsystem for linux")]
 
 def preflight(distro,folder):
     runtime=wsl(distro,"wslpath","-a",str(folder))
