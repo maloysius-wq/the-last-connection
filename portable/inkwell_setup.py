@@ -24,7 +24,7 @@ def wsl_install_location(base):
 def launch_wsl_install(location, *, shell_execute=None, wsl_path=None):
     """Request UAC and launch Microsoft's WSL2 + Ubuntu installation."""
     location = Path(location).resolve()
-    if location.exists() and any(location.iterdir()):
+    if location.exists() and (not location.is_dir() or any(location.iterdir())):
         raise RuntimeError(
             "The WSL installation folder already contains files but Ubuntu is not registered. "
             "Nothing was overwritten. Choose another game folder or inspect: " + str(location)
@@ -91,9 +91,7 @@ def cuda_install_script(ubuntu_version):
     keyring = f"https://developer.download.nvidia.com/compute/cuda/repos/{repo}/x86_64/cuda-keyring_1.1-1_all.deb"
     return f"""set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
-if ldconfig -p 2>/dev/null | grep -q 'libcudart.so.12' \\
-   && ldconfig -p 2>/dev/null | grep -q 'libcublas.so.12' \\
-   && ldconfig -p 2>/dev/null | grep -q 'libcublasLt.so.12'; then
+if ldconfig -p 2>/dev/null | grep -q 'libcudart.so.12' && ldconfig -p 2>/dev/null | grep -q 'libcublas.so.12' && ldconfig -p 2>/dev/null | grep -q 'libcublasLt.so.12'; then
   echo 'CUDA 12 runtime libraries already installed.'
 else
   apt-get update
