@@ -1,0 +1,61 @@
+name: Inkwell Windows diagnostic bundle (no publication)
+on:
+  push:
+    branches: [test/inkwell-acceleration]
+    paths:
+      - 'portable/inkwell_diagnostic.py'
+      - 'portable/inkwell_probe.py'
+      - '.github/workflows/inkwell_diagnostic.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: inkwell-diagnostic-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test current code
+        run: python -m unittest discover -s tests -v
+      - name: Freeze diagnostic launcher and replay fixtures
+        shell: pwsh
+        run: |
+          python -m pip install pyinstaller==6.16.0
+          pyinstaller --noconfirm --clean --onedir --console --name InklingGpuDiagnostic --paths . --add-data "data/characters;data/characters" --add-data "tests/fixtures/recovery_dialogue_1796055767.json;tests/fixtures" portable/inkwell_diagnostic.py
+      - name: Retrieve exact verified Pascal build artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip=Join-Path $env:RUNNER_TEMP 'inkwell-pinned.zip'
+          $headers=@{ Authorization="Bearer $env:GH_TOKEN"; 'User-Agent'='TLC-CI'; Accept='application/vnd.github+json' }
+          Invoke-WebRequest -Uri 'https://api.github.com/repos/maloysius-wq/the-last-connection/actions/artifacts/15646290249/zip' -Headers $headers -OutFile $zip
+          $hash=(Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne '6ac205e831e1e9b55cfdaf82fb9b7579bfb1402c41fb85cd474fc092eabf0cd9') { throw "Pinned runtime archive hash mismatch: $hash" }
+          $target='dist/InklingGpuDiagnostic/runtime/inkwell-patched'
+          Expand-Archive -LiteralPath $zip -DestinationPath $target
+          if (!(Test-Path "$target/inkwell" -PathType Leaf) -or !(Test-Path "$target/lib" -PathType Container)) { throw 'Unexpected artifact layout' }
+          $base=(Resolve-Path $target).Path
+          $manifest=[ordered]@{}
+          Get-ChildItem -LiteralPath $base -File -Recurse | ForEach-Object {
+            $key=[IO.Path]::GetRelativePath($base,$_.FullName).Replace('\','/')
+            $manifest[$key]=(Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          $manifest | ConvertTo-Json | Set-Content "$target/files.sha256.json" -Encoding utf8
+      - name: Verify frozen Windows diagnostic and manifest
+        shell: pwsh
+        run: |
+          & 'dist/InklingGpuDiagnostic/InklingGpuDiagnostic.exe' --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Frozen self-test failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: InklingGpuDiagnostic-Windows-EXPERIMENTAL
+          path: dist/InklingGpuDiagnostic
+          if-no-files-found: error
