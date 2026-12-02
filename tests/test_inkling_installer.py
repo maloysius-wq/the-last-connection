@@ -83,6 +83,50 @@ class InstallerTests(unittest.TestCase):
         self.model.write_bytes(BODY)
         self.assertNotIn(self.model.resolve(),find_gguf_candidates(self.base))
 
+    def test_inkwell_prerequisite_failure_does_not_download(self):
+        from unittest.mock import Mock
+        old={"model_path":"qwen.gguf"}
+        for name in ("runtime/inkling/vulkan/llama-server.exe","runtime/inkwell-patched/inkwell"):
+            p=self.base/name
+            p.parent.mkdir(parents=True,exist_ok=True)
+            p.touch()
+        install=Mock()
+        prepare=Mock(side_effect=RuntimeError("WSL unavailable"))
+        report=Mock()
+        result=model_upgrade.choose_upgrade(self.base,old,choose=lambda _: "inkwell",install=install,
+                   prepare_inkwell=prepare,report_error=report)
+        self.assertEqual(result,old)
+        install.assert_not_called()
+        report.assert_called_once()
+
+    def test_inkwell_selection_and_rollback(self):
+        from portable.launcher import build_dialogue_backend, dialogue_agent_type
+        from ai_bridge.inkwell_experiment import InkwellGrammarBackend
+        from ai_bridge.neutral_intelligence import NeutralIntelligenceCandidate
+        old={"model_path":"qwen.gguf","dialogue_profile":"nov23_exact"}
+        for name in ("runtime/inkling/vulkan/llama-server.exe","runtime/inkwell-patched/inkwell"):
+            p=self.base/name
+            p.parent.mkdir(parents=True,exist_ok=True)
+            p.touch()
+        result=model_upgrade.choose_upgrade(self.base,old,choose=lambda _: "inkwell",install=lambda _:self.model,
+                   prepare_inkwell=lambda *args:("Ubuntu","/mnt/d/game/runtime"))
+        self.assertEqual(result["inkling_runtime"],"inkwell")
+        self.assertEqual(result["inkwell_distro"],"Ubuntu")
+        self.assertEqual(result["model_path"],old["model_path"])
+        backend=build_dialogue_backend(result)
+        self.assertIsInstance(backend,InkwellGrammarBackend)
+        self.assertIs(dialogue_agent_type(backend),NeutralIntelligenceCandidate)
+        restored=model_upgrade.restore_previous_profile(result)
+        self.assertEqual(restored["dialogue_profile"],"nov23_exact")
+        self.assertNotIn("inkling_runtime",restored)
+
+    def test_gpu_budget_rejects_missing_or_busy_device(self):
+        from portable.inkwell_runtime import choose_cache_budget
+        self.assertEqual(choose_cache_budget([{"total_mib":6144,"free_mib":5100}]),3584)
+        for devices in (None,[],[{"total_mib":6144,"free_mib":4000}],[{"total_mib":4096,"free_mib":4096}]):
+            with self.assertRaises(RuntimeError):
+                choose_cache_budget(devices)
+
     def test_structured_combined_probe_rejects_actions(self):
         from types import SimpleNamespace
         backend=SimpleNamespace(original=SimpleNamespace(plan_goals=lambda _:{"kind":"conversation","speech":"Yes","goals":[]}))
