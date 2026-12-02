@@ -101,7 +101,7 @@ def model_choice_dialog(active, has_inkwell=False):
               "GPU performance is not yet validated; you can switch back.",
               wraplength=470, justify="center").pack(padx=20,pady=(0,14))
     if has_inkwell:
-        ttk.Button(root, text="Try Inkling + Inkwell (requires WSL2 CUDA 12)", command=lambda:finish("inkwell")).pack(pady=4)
+        ttk.Button(root, text="Try Inkling + Inkwell (guided WSL2 setup)", command=lambda:finish("inkwell")).pack(pady=4)
     ttk.Button(root, text="Try Inkling via native Windows Vulkan", command=lambda:finish("inkling")).pack(pady=4)
     ttk.Button(root, text="Use previous dialogue model", command=lambda:finish("previous")).pack(pady=4)
     ttk.Button(root, text="Not now", command=lambda:finish("cancel")).pack(pady=4)
