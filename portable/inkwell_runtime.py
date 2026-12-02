@@ -1,8 +1,4 @@
-"""Shared Windows/WSL2 runtime prerequisite checks and owned process lifetime.
-
-Only use an already installed, explicitly selected WSL distribution. No system
-modifications, package installation, or fallback to a different runtime.
-"""
+"""Shared Windows/WSL2 runtime checks and owned Inkwell process lifetime."""
 from pathlib import Path
 import hashlib
 import json
@@ -10,7 +6,7 @@ import subprocess
 import sys
 import time
 import uuid
-from portable.inkwell_probe import build_wsl_command, STOP_SCRIPT, ready, port_free, gpu_snapshot
+from portable.inkwell_probe import build_wsl_command, STOP_SCRIPT, ready, port_free
 
 def verify_bundle(root):
     folder=root/"runtime"/"inkwell-patched"
@@ -31,8 +27,11 @@ def decode_wsl(data):
         return data.decode("utf-16-le").replace("\ufeff","").strip()
     return data.decode("utf-8",errors="replace").strip()
 
-def wsl(distro,*args,timeout=30):
-    command=["wsl.exe","--distribution",distro,"--exec",*args]
+def wsl(distro,*args,timeout=30,user=None):
+    command=["wsl.exe","--distribution",distro]
+    if user:
+        command.extend(["--user",user])
+    command.extend(["--exec",*args])
     result=subprocess.run(command,capture_output=True,timeout=timeout,
                           creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
     if result.returncode:
@@ -54,9 +53,14 @@ set -eu
 runtime="$1"
 case "$(uname -r)" in *microsoft*WSL2*|*microsoft-standard*) ;; *) echo 'WSL2 required' >&2; exit 2;; esac
 test -e /dev/dxg || { echo 'WSL GPU is unavailable' >&2; exit 3; }
+if [ -x /usr/lib/wsl/lib/nvidia-smi ]; then /usr/lib/wsl/lib/nvidia-smi -L >/dev/null || { echo 'Windows NVIDIA driver is not exposing the GPU to WSL' >&2; exit 6; }
+elif command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi -L >/dev/null || { echo 'NVIDIA GPU is unavailable inside WSL' >&2; exit 6; }
+else echo 'WSL cannot find the Windows-provided NVIDIA driver. Update the Windows NVIDIA driver; do not install a Linux driver.' >&2; exit 6; fi
 export LD_LIBRARY_PATH="$runtime/lib:/usr/lib/wsl/lib:${LD_LIBRARY_PATH:-}"
 for dir in /usr/local/cuda/lib64 /usr/local/cuda-12*/lib64 /usr/local/cuda-12*/targets/x86_64-linux/lib; do
-  if [ -f "$dir/libcudart.so.12" ]; then export LD_LIBRARY_PATH="$dir:$LD_LIBRARY_PATH"; break; fi
+  if [ -f "$dir/libcudart.so.12" ] || [ -f "$dir/libcublas.so.12" ] || [ -f "$dir/libcublasLt.so.12" ]; then
+    export LD_LIBRARY_PATH="$dir:$LD_LIBRARY_PATH"
+  fi
 done
 test -x "$runtime/inkwell" || { echo 'Runtime is not executable on this mounted drive' >&2; exit 4; }
 ldd "$runtime/inkwell" > /dev/null
@@ -95,6 +99,24 @@ def choose_existing_distro(base, preferred=None, *, distros=None, check=None):
         if selected is None:
             raise RuntimeError("WSL2 selection cancelled.")
     return selected,check(selected,folder)
+
+
+
+def wsl_gpu_snapshot(distro):
+    probe=wsl(distro,"bash","-lc","test -x /usr/lib/wsl/lib/nvidia-smi && echo yes || echo no")
+    command="/usr/lib/wsl/lib/nvidia-smi" if probe=="yes" else "nvidia-smi"
+    output=wsl(distro,command,"--query-gpu=index,memory.total,memory.used,memory.free",
+               "--format=csv,noheader,nounits",timeout=15)
+    rows=[]
+    try:
+        for line in output.splitlines():
+            index,total,used,free=(int(value.strip()) for value in line.split(","))
+            rows.append({"index":index,"total_mib":total,"used_mib":used,"free_mib":free})
+    except (ValueError,TypeError) as exc:
+        raise RuntimeError("WSL could not parse NVIDIA GPU memory information. Update the Windows NVIDIA driver with WSL support.") from exc
+    if not rows:
+        raise RuntimeError("WSL did not report an NVIDIA GPU. Update the Windows NVIDIA driver with WSL support.")
+    return rows
 
 
 def choose_cache_budget(devices):
@@ -152,7 +174,7 @@ def start_inkwell_server(base, model, config, log, *, progress=lambda message:No
         raise RuntimeError("Selected WSL distribution is no longer available.")
     runtime=preflight(distro,folder)
     model_path=wsl(distro,"wslpath","-a",str(model))
-    cap=choose_cache_budget(gpu_snapshot())
+    cap=choose_cache_budget(wsl_gpu_snapshot(distro))
     token=uuid.uuid4().hex
     args=build_wsl_command(distro,runtime,model_path,cap,token)
     # The standalone test has a 120-minute ceiling; gameplay can last longer.
