@@ -22,6 +22,24 @@ func _run() -> void:
     await process_frame
     var world = app.get("world")
     _expect(world != null, "Main initializes the 3D world")
+    _expect(str(ProjectSettings.get_setting("display/window/stretch/aspect")) == "expand",
+        "Window aspect changes expand the canvas without non-uniform stretching")
+    var world_monitor: SubViewportContainer = app.get("world_monitor")
+    var world_viewport: SubViewport = app.get("world_viewport")
+    _expect(world_monitor != null and world_viewport != null,
+        "Camera feed has an explicitly managed SubViewport")
+    if world_monitor != null and world_viewport != null:
+        _expect(world_monitor.stretch, "Camera feed uses the responsive SubViewportContainer")
+        _expect(world_monitor.resized.is_connected(Callable(app, "_sync_world_viewport_size")),
+            "Camera feed listens for panel resizing")
+        for test_size in [Vector2(640, 360), Vector2(1280, 720),
+                Vector2(1600, 1000), Vector2(1920, 1080), Vector2(2560, 1080)]:
+            app.call("_set_world_viewport_size", test_size)
+            _expect(world_viewport.size == Vector2i(roundi(test_size.x), roundi(test_size.y)),
+                "3D render target matches resized panel " + str(test_size))
+        app.call("_sync_world_viewport_size")
+        _expect(world_viewport.size == Vector2i(roundi(world_monitor.size.x),
+            roundi(world_monitor.size.y)), "3D render target returns to actual panel size")
     if world == null:
         quit(1)
         return
