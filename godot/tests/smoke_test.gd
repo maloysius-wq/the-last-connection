@@ -29,17 +29,23 @@ func _run() -> void:
     _expect(world_monitor != null and world_viewport != null,
         "Camera feed has an explicitly managed SubViewport")
     if world_monitor != null and world_viewport != null:
-        _expect(world_monitor.stretch, "Camera feed uses the responsive SubViewportContainer")
-        _expect(world_monitor.resized.is_connected(Callable(app, "_sync_world_viewport_size")),
-            "Camera feed listens for panel resizing")
-        for test_size in [Vector2(640, 360), Vector2(1280, 720),
-                Vector2(1600, 1000), Vector2(1920, 1080), Vector2(2560, 1080)]:
-            app.call("_set_world_viewport_size", test_size)
-            _expect(world_viewport.size == Vector2i(roundi(test_size.x), roundi(test_size.y)),
-                "3D render target matches resized panel " + str(test_size))
-        app.call("_sync_world_viewport_size")
+        _expect(world_monitor.stretch, "Camera feed delegates resizing to Godot's responsive SubViewportContainer")
+        var original_window_size := root.size
+        for test_size in [Vector2i(960, 540), Vector2i(1280, 720),
+                Vector2i(1600, 1000), Vector2i(1920, 1080), Vector2i(2560, 1080)]:
+            root.size = test_size
+            await process_frame
+            await process_frame
+            var expected_viewport_size := Vector2i(roundi(world_monitor.size.x),
+                roundi(world_monitor.size.y))
+            _expect(world_monitor.size.x > 0 and world_monitor.size.y > 0
+                and world_viewport.size == expected_viewport_size,
+                "3D render target automatically matches window resize " + str(test_size))
+        root.size = original_window_size
+        await process_frame
+        await process_frame
         _expect(world_viewport.size == Vector2i(roundi(world_monitor.size.x),
-            roundi(world_monitor.size.y)), "3D render target returns to actual panel size")
+            roundi(world_monitor.size.y)), "3D render target returns to the original window size")
     if world == null:
         quit(1)
         return
