@@ -1,18 +1,12 @@
-"""Shared Windows/WSL2 runtime prerequisite checks and owned process lifetime.
-
-Only use an already installed, explicitly selected WSL distribution. No system
-modifications, package installation, or fallback to a different runtime.
-"""
+"""Shared Windows/WSL2 runtime checks and owned Inkwell process lifetime."""
 from pathlib import Path
 import hashlib
 import json
-import os
-import shutil
 import subprocess
 import sys
 import time
 import uuid
-from portable.inkwell_probe import build_wsl_command, STOP_SCRIPT, ready, port_free, gpu_snapshot
+from portable.inkwell_probe import build_wsl_command, STOP_SCRIPT, ready, port_free
 
 def verify_bundle(root):
     folder=root/"runtime"/"inkwell-patched"
