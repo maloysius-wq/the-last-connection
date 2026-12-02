@@ -20,6 +20,7 @@ def restore_previous_profile(config):
             result["dialogue_profile"] = previous
     result["inkling_offer_seen"] = True
     result.pop("inkling_runtime", None)
+    result.pop("inkwell_distro", None)
     return result
 
 
