@@ -103,10 +103,13 @@ def choose_existing_distro(base, preferred=None, *, distros=None, check=None):
 
 
 def wsl_gpu_snapshot(distro):
-    probe=wsl(distro,"bash","-lc","test -x /usr/lib/wsl/lib/nvidia-smi && echo yes || echo no")
-    command="/usr/lib/wsl/lib/nvidia-smi" if probe=="yes" else "nvidia-smi"
-    output=wsl(distro,command,"--query-gpu=index,memory.total,memory.used,memory.free",
-               "--format=csv,noheader,nounits",timeout=15)
+    try:
+        probe=wsl(distro,"bash","-lc","test -x /usr/lib/wsl/lib/nvidia-smi && echo yes || echo no")
+        command="/usr/lib/wsl/lib/nvidia-smi" if probe=="yes" else "nvidia-smi"
+        output=wsl(distro,command,"--query-gpu=index,memory.total,memory.used,memory.free",
+                   "--format=csv,noheader,nounits",timeout=15)
+    except (RuntimeError,OSError,subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("WSL2 cannot access the NVIDIA GPU. Update the Windows NVIDIA driver with WSL support; do not install a Linux NVIDIA driver.") from exc
     rows=[]
     try:
         for line in output.splitlines():
