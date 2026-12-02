@@ -59,6 +59,9 @@ set -eu
 runtime="$1"
 case "$(uname -r)" in *microsoft*WSL2*|*microsoft-standard*) ;; *) echo 'WSL2 required' >&2; exit 2;; esac
 test -e /dev/dxg || { echo 'WSL GPU is unavailable' >&2; exit 3; }
+if [ -x /usr/lib/wsl/lib/nvidia-smi ]; then /usr/lib/wsl/lib/nvidia-smi -L >/dev/null || { echo 'Windows NVIDIA driver is not exposing the GPU to WSL' >&2; exit 6; }
+elif command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi -L >/dev/null || { echo 'NVIDIA GPU is unavailable inside WSL' >&2; exit 6; }
+else echo 'WSL cannot find the Windows-provided NVIDIA driver. Update the Windows NVIDIA driver; do not install a Linux driver.' >&2; exit 6; fi
 export LD_LIBRARY_PATH="$runtime/lib:/usr/lib/wsl/lib:${LD_LIBRARY_PATH:-}"
 for dir in /usr/local/cuda/lib64 /usr/local/cuda-12*/lib64 /usr/local/cuda-12*/targets/x86_64-linux/lib; do
   if [ -f "$dir/libcudart.so.12" ]; then export LD_LIBRARY_PATH="$dir:$LD_LIBRARY_PATH"; break; fi
