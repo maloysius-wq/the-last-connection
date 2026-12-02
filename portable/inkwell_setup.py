@@ -32,6 +32,10 @@ def launch_wsl_install(location, *, shell_execute=None, wsl_path=None):
     if shell_execute is None:
         import ctypes
         shell_execute = ctypes.windll.shell32.ShellExecuteW
+        shell_execute.argtypes = [
+            ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p,
+            ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_int,
+        ]
         shell_execute.restype = ctypes.c_void_p
     if wsl_path is None:
         windir = Path(os.environ.get("WINDIR", r"C:\Windows"))
@@ -255,7 +259,7 @@ def prepare_inkwell(base, preferred=None):
             "Install CUDA runtime libraries",
             "Ubuntu is ready, but its CUDA 12 runtime libraries are missing.\n\n"
             "Install NVIDIA's CUDA 12.6 runtime libraries inside this Ubuntu distribution? "
-            "This requires an Internet connection and several hundred MB of disk space. "
+            "This requires an Internet connection and may use a few GB of disk space. "
             "It installs runtime libraries only, NOT a Linux NVIDIA driver.",
         ):
             return None
