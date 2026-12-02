@@ -15,6 +15,16 @@ class InkwellSetupTests(unittest.TestCase):
         self.base = Path(self.temp.name) / "TheLastConnection"
         self.base.mkdir()
 
+    def test_available_distros_handles_missing_wsl_and_empty_listing(self):
+        with patch("portable.inkwell_runtime.subprocess.run",side_effect=FileNotFoundError()):
+            self.assertEqual(inkwell_setup.runtime.available_distros(),[])
+        empty=SimpleNamespace(returncode=0,stdout=b"Windows Subsystem for Linux has no installed distributions.\n")
+        with patch("portable.inkwell_runtime.subprocess.run",return_value=empty):
+            self.assertEqual(inkwell_setup.runtime.available_distros(),[])
+        listed=SimpleNamespace(returncode=0,stdout="Ubuntu-22.04\nUbuntu-24.04\n".encode("utf-16-le"))
+        with patch("portable.inkwell_runtime.subprocess.run",return_value=listed):
+            self.assertEqual(inkwell_setup.runtime.available_distros(),["Ubuntu-22.04","Ubuntu-24.04"])
+
     def test_wsl_install_targets_dedicated_ubuntu_on_game_drive(self):
         exe = self.base / "wsl.exe"
         exe.touch()
