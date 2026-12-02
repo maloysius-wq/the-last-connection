@@ -108,9 +108,12 @@ def wsl_gpu_snapshot(distro):
     output=wsl(distro,command,"--query-gpu=index,memory.total,memory.used,memory.free",
                "--format=csv,noheader,nounits",timeout=15)
     rows=[]
-    for line in output.splitlines():
-        index,total,used,free=(int(value.strip()) for value in line.split(","))
-        rows.append({"index":index,"total_mib":total,"used_mib":used,"free_mib":free})
+    try:
+        for line in output.splitlines():
+            index,total,used,free=(int(value.strip()) for value in line.split(","))
+            rows.append({"index":index,"total_mib":total,"used_mib":used,"free_mib":free})
+    except (ValueError,TypeError) as exc:
+        raise RuntimeError("WSL could not parse NVIDIA GPU memory information. Update the Windows NVIDIA driver with WSL support.") from exc
     if not rows:
         raise RuntimeError("WSL did not report an NVIDIA GPU. Update the Windows NVIDIA driver with WSL support.")
     return rows
