@@ -22,12 +22,15 @@ from ai_bridge.agent import Agent, LlamaCppBackend, SessionStore
 from ai_bridge.recovery import RecoveryAgent, RecoveryBackend
 from ai_bridge.scene_dialogue import IsolatedSceneBackend, IsolatedSceneCandidate
 from ai_bridge.neutral_scene import NeutralSceneBackend, NeutralSceneCandidate
+from ai_bridge.neutral_intelligence import NeutralIntelligenceCandidate
+from ai_bridge.inkling_experiment import InklingNeutralBackend
 from ai_bridge.server import create_handler
 from ai_bridge.voice import LocalVoiceService, VoiceError, VoiceUnavailable, resolve_voice_engine
 from portable.supervisor import ModelSupervisor, exit_status, stop_child
 from portable.diagnostics import begin_launch
 from portable.runtime import (RuntimeSetupError, download_default_model, runtime_candidates,
-                              start_model_server, MODEL_FILENAME)
+                              start_model_server, MODEL_FILENAME, INKLING_PROFILE,
+                              INKLING_MODEL_FILENAME, is_gguf)
 from portable.update_service import UpdateService, TAG_RE
 from http.server import ThreadingHTTPServer
 
@@ -86,6 +89,16 @@ def select_model(base: Path, config: dict, candidates: list[Path] | None = None,
     raise PortableSetupError("No GGUF model was selected.")
 
 
+def select_inkling_model(base: Path, config: dict) -> Path:
+    """Explicit experimental model path; never replace the saved Qwen selection."""
+    configured = config.get("inkling_model_path") or str(base / "models" / INKLING_MODEL_FILENAME)
+    model = Path(os.path.expandvars(str(configured))).expanduser()
+    if model.name != INKLING_MODEL_FILENAME or not is_gguf(model):
+        raise PortableSetupError("Inkling requires the reviewed " + INKLING_MODEL_FILENAME +
+                                 ". Run the optional Inkling setup script or configure inkling_model_path.")
+    return model.resolve()
+
+
 def choose_model_dialog() -> str:
     import tkinter
     from tkinter import filedialog
@@ -123,6 +136,8 @@ def build_dialogue_backend(config: dict) -> LlamaCppBackend:
     Older profiles remain explicitly selectable for controlled local comparison.
     """
     profile = config.get("dialogue_profile")
+    if profile == INKLING_PROFILE:
+        return InklingNeutralBackend()
     if profile not in ("isolated_scene", "separated_dialogue", "quality_baseline",
                        "nov23_recovery", "nov23_exact", "experimental"):
         # Missing, blank, or unrecognized profile: use the current implementation.
@@ -143,6 +158,8 @@ def build_dialogue_backend(config: dict) -> LlamaCppBackend:
 
 
 def dialogue_agent_type(backend):
+    if isinstance(backend, InklingNeutralBackend):
+        return NeutralIntelligenceCandidate
     if isinstance(backend, NeutralSceneBackend):
         return NeutralSceneCandidate
     if isinstance(backend, IsolatedSceneBackend):
@@ -400,11 +417,15 @@ def main() -> int:
     if not game.is_file():
         raise PortableSetupError("TheLastConnectionGame.exe is missing. Re-extract the complete portable ZIP.")
     # Resolve available GPU and CPU runtime binaries before loading a model.
-    runtime_candidates(base, config.get("acceleration", "auto"))
-    model = choose_or_install_model(base, config)
-    if config.get("model_path") != str(model):
-        config["model_path"] = str(model)
-        config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+    inkling = config.get("dialogue_profile") == INKLING_PROFILE
+    runtime_candidates(base, config.get("acceleration", "auto"), inkling=inkling)
+    if inkling:
+        model = select_inkling_model(base, config)
+    else:
+        model = choose_or_install_model(base, config)
+        if config.get("model_path") != str(model):
+            config["model_path"] = str(model)
+            config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
 
     if not _available_port(8877) or not _available_port(8765):
         raise PortableSetupError("Another program is using a required local port (8877 or 8765). Close the other process and retry.")
@@ -492,6 +513,8 @@ def main() -> int:
         supervisor = ModelSupervisor(server_proc, acceleration, restart_model,
             logs / "runtime-status.json", {
                 "dialogue_profile": dialogue_profile,
+                "model_filename": model.name,
+                "dialogue_runtime": "b12927-inkling" if inkling else "standard",
                 "dialogue_warmup": dialogue_warmup,
                 "voice_warmup": voice_report,
                 "cache_ram_mib": config.get("cache_ram_mib", 0),
