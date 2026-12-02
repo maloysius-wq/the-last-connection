@@ -1,0 +1,87 @@
+name: Inkwell native goal grammar validation (experimental)
+on:
+  push:
+    branches: [test/inkwell-acceleration]
+    paths:
+      - 'experiments/inkwell/**'
+      - '.github/workflows/inkwell_grammar.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: inkwell-grammar-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  grammar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ash-eriga/inkwell
+          ref: b262f85713fa67085b1a1ac1ca46f7b727eb762c
+          path: inkwell-source
+      - name: Run standalone grammar tests
+        run: |
+          rustc --edition=2021 --test -O experiments/inkwell/tlc_goal_grammar.rs -o /tmp/tlc-grammar
+          /tmp/tlc-grammar
+      - name: Apply exact source patch and syntax check
+        run: |
+          python experiments/inkwell/apply_grammar.py inkwell-source
+          git -C inkwell-source diff --check
+          rustfmt --edition 2021 --emit stdout inkwell-source/inkwell-cli/src/engine.rs >/dev/null
+          rustfmt --edition 2021 --emit stdout inkwell-source/inkwell-cli/src/server.rs >/dev/null
+          rustfmt --edition 2021 --emit stdout inkwell-source/crates/inkwell-tokenizer/src/lib.rs >/dev/null
+      - name: Python regression suite
+        run: python -m unittest discover -s tests -v
+  cuda-build:
+    needs: grammar
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    container: nvidia/cuda:12.6.3-devel-ubuntu22.04
+    steps:
+      - name: Install build prerequisites
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates git curl python3 cmake g++ pkg-config build-essential
+          curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ash-eriga/inkwell
+          ref: b262f85713fa67085b1a1ac1ca46f7b727eb762c
+          path: inkwell-source
+      - name: Apply experimental grammar
+        run: python3 experiments/inkwell/apply_grammar.py inkwell-source
+      - name: Build pinned patched ggml for Pascal
+        working-directory: inkwell-source
+        run: |
+          git init third_party/ggml/ggml-src
+          cd third_party/ggml/ggml-src
+          git fetch --depth=1 https://github.com/ggml-org/llama.cpp.git cbb1c1c50bba81929387dea473873d1df87a6212
+          git checkout --detach FETCH_HEAD
+          git -c user.name=TLC -c user.email=build@example.invalid am ../patches/000[1-8]-*.patch
+          git apply ../patches/0009-uncommitted-ggml-cuda.patch
+          cmake -B build-inkwell-dp4a -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=61 -DGGML_CUDA_FA=ON -DGGML_CUDA_GRAPHS=ON
+          cmake --build build-inkwell-dp4a -j 2 --target ggml ggml-base ggml-cuda ggml-cpu
+      - name: Compile patched Inkwell (no GPU execution)
+        working-directory: inkwell-source
+        env:
+          INKWELL_CUDA_HOME: /usr/local/cuda
+          INKWELL_CUDA_ARCHS: '61'
+          INKWELL_NVCC_THREADS: '2'
+        run: |
+          cargo build --release --locked -p inkwell-cli
+          mkdir -p ../inkwell-patched/lib
+          cp target/release/inkwell ../inkwell-patched/
+          cp -L third_party/ggml/ggml-src/build-inkwell-dp4a/bin/libggml*.so* ../inkwell-patched/lib/
+          cp LICENSE ../inkwell-patched/LICENSE
+          cp third_party/ggml/ggml-src/LICENSE ../inkwell-patched/LICENSE-ggml
+          printf '%s\n' 'Experimental TLC goal grammar; Pascal sm_61; no hardware validation.' > ../inkwell-patched/BUILD-NOTES.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Inkwell-TLC-Grammar-Pascal-EXPERIMENTAL
+          path: inkwell-patched
+          if-no-files-found: error
