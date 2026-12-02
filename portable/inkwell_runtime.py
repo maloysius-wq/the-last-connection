@@ -3,7 +3,6 @@ from pathlib import Path
 import hashlib
 import json
 import subprocess
-import sys
 import time
 import uuid
 from portable.inkwell_probe import build_wsl_command, STOP_SCRIPT, ready, port_free
@@ -68,38 +67,6 @@ if ldd "$runtime/inkwell" | grep -q 'not found'; then ldd "$runtime/inkwell" >&2
 "$runtime/inkwell" --help >/dev/null
 ''',"tlc-preflight",runtime,timeout=60)
     return runtime
-
-
-def choose_existing_distro(base, preferred=None, *, distros=None, check=None):
-    folder=verify_bundle(base)
-    distros=available_distros() if distros is None else distros
-    check=check or preflight
-    if not distros:
-        raise RuntimeError("No existing WSL2 distribution. Inkling with Inkwell requires WSL2 and CUDA 12 Linux runtime libraries.")
-    # Only one distro may be auto-selected. Never start arbitrary distributions.
-    if preferred in distros:
-        selected=preferred
-    elif len(distros)==1:
-        selected=distros[0]
-    else:
-        import tkinter as tk
-        from tkinter import ttk
-        root=tk.Tk()
-        root.title("Choose WSL2 distribution")
-        result=[None]
-        value=tk.StringVar(value=distros[0])
-        ttk.Label(root,text="Select the installed WSL2 distribution for local dialogue.").pack(padx=20,pady=12)
-        ttk.Combobox(root,textvariable=value,values=distros,state="readonly").pack(padx=20,pady=8)
-        def select():
-            result[0]=value.get()
-            root.destroy()
-        ttk.Button(root,text="Use selected distribution",command=select).pack(pady=10)
-        root.mainloop()
-        selected=result[0]
-        if selected is None:
-            raise RuntimeError("WSL2 selection cancelled.")
-    return selected,check(selected,folder)
-
 
 
 def wsl_gpu_snapshot(distro):
