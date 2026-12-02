@@ -116,17 +116,33 @@ def download_default_model(base: Path, progress: Progress | None = None,
         raise RuntimeSetupError(f"Unable to download model: {exc}") from exc
 
 
-def runtime_candidates(base: Path, acceleration: str = "auto") -> list[tuple[str, Path, int]]:
+INKLING_PROFILE = "inkling_neutral_experiment"
+INKLING_MODEL_FILENAME = "Inkling-2-Mini-UD-IQ2_XXS.gguf"
+INKLING_MODEL_SHA256 = "2f953a44281cf861b19ccfdb2ce65f7648e1e92bda4af3729893604fd907c544"
+INKLING_MODEL_URL = "https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/19bf97a/" + INKLING_MODEL_FILENAME
+
+
+def runtime_candidates(base: Path, acceleration: str = "auto", *, inkling: bool = False) -> list[tuple[str, Path, int]]:
     """Vulkan for broad NVIDIA/AMD/Intel support; always keep CPU fallback."""
     if acceleration not in ("auto", "vulkan", "cpu"):
         raise RuntimeSetupError("acceleration must be auto, vulkan, or cpu")
-    runtime = base / "runtime" / "llama"
+    runtime = base / "runtime" / ("inkling" if inkling else "llama")
     cpu = runtime / "cpu" / "llama-server.exe"
     vulkan = runtime / "vulkan" / "llama-server.exe"
     legacy_cpu = runtime / "llama-server.exe"
     if not cpu.is_file() and legacy_cpu.is_file():
         cpu = legacy_cpu
     choices = []
+    if inkling:
+        # Do not silently fall back to the minutes-per-turn CPU runtime.
+        # Keep expert weights in system RAM and use conservative offload.
+        if acceleration != "cpu" and vulkan.is_file():
+            choices.extend([("vulkan-inkling", vulkan, 99), ("vulkan-inkling-partial", vulkan, 16)])
+        elif acceleration == "cpu" and cpu.is_file():
+            choices.append(("cpu-inkling", cpu, 0))
+        if not choices:
+            raise RuntimeSetupError("Inkling experimental runtime missing. Use the Inkling test package; CPU requires explicit acceleration=cpu.")
+        return choices
     if acceleration != "cpu" and vulkan.is_file():
         choices.extend((name, vulkan, layers) for name, layers in
                        (("vulkan", 99), ("vulkan-partial", 16)))
@@ -153,7 +169,8 @@ def start_model_server(base: Path, model: Path, config: dict, log_handle,
         raise RuntimeSetupError("cache_ram_mib must be an integer from 0 to 8192")
     attempts = []
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    for name, exe, layers in runtime_candidates(base, mode):
+    inkling = config.get("dialogue_profile") == INKLING_PROFILE
+    for name, exe, layers in runtime_candidates(base, mode, inkling=inkling):
         if cancelled():
             raise RuntimeSetupError("Game closed during model startup")
         if progress:
@@ -161,6 +178,11 @@ def start_model_server(base: Path, model: Path, config: dict, log_handle,
         cmd = [str(exe), "--model", str(model), "--host", "127.0.0.1",
                "--port", "8877", "--alias", "tlc-eli", "--ctx-size", "4096",
                "--jinja", "--cache-ram", str(cache_ram), "--n-gpu-layers", str(layers)]
+        if inkling:
+            cmd.extend(["--parallel", "1", "--batch-size", "256", "--ubatch-size", "128",
+                        "--chat-template-kwargs", '{"reasoning_effort":"none"}'])
+            if layers:
+                cmd.extend(["--cpu-moe", "--fit-target", "2048"])
         log_handle.write(f"\n[The Last Connection] Attempting {name}, GPU layers={layers}, cache RAM={cache_ram} MiB\n")
         log_handle.flush()
         try:
