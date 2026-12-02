@@ -1,6 +1,6 @@
 """Contract checks for the isolated neutral intelligence prototype."""
 import unittest
-from ai_bridge.neutral_intelligence import native_history, NEUTRAL_ACTION, NEUTRAL_SCENE, operator_name, retained_operator_reports
+from ai_bridge.neutral_intelligence import native_history, NEUTRAL_ACTION, NEUTRAL_SCENE, operator_name, retained_operator_reports, relevant_transcript, focused_world_evidence
 from tools.replay_neutral_intelligence import CONTINUOUS
 
 class IntelligencePrototypeTests(unittest.TestCase):
@@ -35,6 +35,21 @@ class IntelligencePrototypeTests(unittest.TestCase):
             {"speaker":"Operator","reported_words":"I have a radio."}])
         self.assertEqual(retained_operator_reports({"operator_transcript":["x"*1500]},[]),[])
 
+    def test_retrieval_keeps_speaker_and_verbatim_words(self):
+        older=[{"speaker":"Operator","reported_words":"I'm holding a broken radio at my desk."}]
+        recent=[{"speaker":"Eli","line":"I'm holding a flashlight."},
+                {"speaker":"Operator","line":"I found a note at my desk."}]
+        result=relevant_transcript("What am I holding?",recent,older)
+        self.assertEqual(result,[{"speaker":"Operator","verbatim_prior_statement":older[0]["reported_words"]}])
+        result=relevant_transcript("What did I tell you I found at my desk?",recent,older)
+        self.assertEqual(result[0]["verbatim_prior_statement"],recent[1]["line"])
+        self.assertEqual(result[0]["speaker"],"Operator")
+    def test_current_state_remains_engine_evidence(self):
+        room={"objects":{"flashlight":{"held":True},"desk":{"visible":True}},
+              "inventory":["flashlight"],"conditions":{"flashlight_on":True}}
+        focus=focused_world_evidence("Is your torch on now?",room)
+        self.assertEqual(focus["matching_visible_objects"],{"flashlight":{"held":True}})
+        self.assertTrue(focus["Eli_current_conditions"]["flashlight_on"])
     def test_continuous_oracle(self):
         self.assertEqual(len(CONTINUOUS),24)
         self.assertEqual([p for _,p,_ in CONTINUOUS if p],[
