@@ -84,6 +84,20 @@ class InkwellTests(unittest.TestCase):
             InkwellTransport(opener=opener).plan_goals([{"role":"system","content":"Eli"},{"role":"user","content":"Hello"}])
         self.assertEqual(len(calls),2)
 
+    def test_native_mode_requires_acknowledgement(self):
+        calls=[]
+        def opener(req,timeout):
+            calls.append(json.loads(req.data))
+            return Response(json.dumps({"choices":[{"message":{"content":json.dumps(GOOD)},"finish_reason":"stop"}]}).encode())
+        with self.assertRaises(BackendUnavailable):
+            InkwellTransport(opener=opener,native_grammar=True).plan_goals([{"role":"system","content":"Eli"}])
+        self.assertEqual(len(calls),1)
+        self.assertIs(calls[0]["tlc_goal_grammar"],True)
+
+    def test_native_mode_accepts_acknowledged_valid_json(self):
+        body={"tlc_goal_grammar":True,"choices":[{"message":{"content":json.dumps(GOOD)},"finish_reason":"stop"}]}
+        self.assertEqual(InkwellTransport(opener=lambda *a,**k:Response(json.dumps(body).encode()),native_grammar=True).plan_goals([{"role":"system","content":"Eli"}]),GOOD)
+
     def test_wsl_arguments_and_bounds(self):
         cmd=build_wsl_command("Ubuntu","/mnt/d/Game Folder/runtime/inkwell","/mnt/d/Game Folder/models/test.gguf",3584)
         self.assertEqual(cmd[:5],["wsl.exe","--distribution","Ubuntu","--exec","bash"])
