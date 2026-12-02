@@ -99,6 +99,8 @@ def patch(root):
     let msgs: Vec<ChatMessage>''')
     s=replace(s,"        chat_mode: true,","        chat_mode: true,\n        tlc_goal_grammar: req.tlc_goal_grammar,")
     s=replace(s,"        chat_mode: false,","        chat_mode: false,\n        tlc_goal_grammar: false,")
+    # Explicit response capability acknowledgement; stock servers silently ignore unknown fields.
+    s=replace(s, '            "object": "chat.completion",', '            "object": "chat.completion",\n            "tlc_goal_grammar": req.tlc_goal_grammar,')
     changes[p]=s
     changes[cli/"tlc_goal_grammar.rs"]=Path(__file__).with_name("tlc_goal_grammar.rs").read_text()
     for path,text in changes.items():
