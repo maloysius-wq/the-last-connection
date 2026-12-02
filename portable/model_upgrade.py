@@ -7,6 +7,7 @@ import queue
 import threading
 from portable.runtime import (INKLING_PROFILE, INKLING_MODEL_FILENAME,
                               download_inkling_model, RuntimeSetupError)
+from portable.inkwell_setup import prepare_inkwell as prepare_inkwell_default
 
 
 def restore_previous_profile(config):
@@ -61,8 +62,10 @@ def choose_upgrade(base, config, *, force=False, choose=None, install=None, prep
         try:
             if not has_inkwell:
                 raise RuntimeError("Experimental Inkwell runtime not installed.")
-            from portable.inkwell_runtime import choose_existing_distro
-            distro, _ = (prepare_inkwell or choose_existing_distro)(base, config.get("inkwell_distro"))
+            prepared = (prepare_inkwell or prepare_inkwell_default)(base, config.get("inkwell_distro"))
+            if prepared is None:
+                return dict(config)
+            distro, _ = prepared
         except Exception as exc:
             if report_error:
                 report_error(str(exc))
