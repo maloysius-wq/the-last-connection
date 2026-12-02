@@ -168,7 +168,7 @@ def dialogue_agent_type(backend):
     return RecoveryAgent if isinstance(backend, RecoveryBackend) else Agent
 
 
-def warm_dialogue(messages=None, *, inkling=False) -> dict:
+def warm_dialogue(messages=None) -> dict:
     """Exercise actual local token generation, never a player/session turn."""
     started = time.monotonic()
     payload = {"model": "tlc-eli", "messages": [
@@ -178,13 +178,11 @@ def warm_dialogue(messages=None, *, inkling=False) -> dict:
         # Prime the actual production static prefix instead of a tiny unrelated
         # greeting. A discarded token never enters player conversation history.
         payload.update(messages=messages, cache_prompt=True, n_cache_reuse=64)
-    if inkling:
-        payload.update(max_tokens=32, chat_template_kwargs={"reasoning_effort": "none"})
     req = request.Request("http://127.0.0.1:8877/v1/chat/completions",
                           json.dumps(payload).encode("utf-8"),
                           {"Content-Type": "application/json"}, method="POST")
     try:
-        with request.urlopen(req, timeout=180 if inkling else (60 if messages else 20)) as response:
+        with request.urlopen(req, timeout=60 if messages else 20) as response:
             reply = json.loads(response.read(64_000))
         if not reply.get("choices") or int(reply.get("usage", {}).get("completion_tokens", 0)) < 1:
             raise ValueError("No generated token confirmed")
@@ -194,6 +192,37 @@ def warm_dialogue(messages=None, *, inkling=False) -> dict:
         state = {"status": "failed", "reason": type(exc).__name__}
     state["seconds"] = round(time.monotonic() - started, 3)
     return state
+
+
+def warm_inkling(backend) -> dict:
+    """Exercise actual structured inference while the selected voice is resident."""
+    started = time.monotonic()
+    try:
+        result = backend.original.plan_goals([
+            {"role": "system", "content": "You are Eli in a locked maintenance room. Reply to the player. No physical actions requested."},
+            {"role": "user", "content": "Hello Eli, can you hear me?"}])
+        if (result.get("kind") != "conversation" or result.get("goals") != [] or
+            not isinstance(result.get("speech"), str) or not result["speech"].strip()):
+            raise ValueError("Invalid dialogue startup probe")
+        state = {"status": "ready"}
+    except Exception as exc:
+        state = {"status": "failed", "reason": str(exc)}
+    state["seconds"] = round(time.monotonic() - started, 3)
+    return state
+
+
+def gpu_memory_snapshot():
+    """Optional aggregate NVIDIA VRAM measurements, not a reservation guarantee."""
+    try:
+        result = subprocess.run(["nvidia-smi", "--query-gpu=memory.total,memory.used,memory.free",
+                                 "--format=csv,noheader,nounits"], capture_output=True, text=True,
+                                timeout=5, creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        if result.returncode == 0:
+            return [dict(zip(("total_mib","used_mib","free_mib"),
+                             map(int,line.split(",")))) for line in result.stdout.strip().splitlines()]
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return []
 
 
 def read_voice_settings(path: Path) -> dict:
@@ -466,6 +495,7 @@ def main() -> int:
 
         # Voice warmup runs after the dialogue model is resident, using the
         # player's saved engine/profile from Godot rather than guessing here.
+        gpu_before = gpu_memory_snapshot() if inkling else []
         voice_service = LocalVoiceService(base)
         server_proc, acceleration, failed_attempts = start_model_server(
             base, model, config, model_log, _ready, progress=loading_notice, env=env,
@@ -483,7 +513,7 @@ def main() -> int:
         agent = agent_type(backend, SessionStore(saves / "sessions"),
                            resource_directory() / "data" / "characters" / "eli.json")
         dialogue_warmup = {"status": "skipped"}
-        if inkling or config.get("dialogue_warmup", True) is not False:
+        if not inkling and config.get("dialogue_warmup", True) is not False:
             warm_result = {}
             def run_warmup():
                 if experimental_dialogue:
@@ -493,7 +523,7 @@ def main() -> int:
                 else:
                     # Match the old short, uncached startup probe; no production
                     # context priming, explicit KV shifts or speculative speech.
-                    warm_result.update(warm_dialogue(inkling=True) if inkling else warm_dialogue())
+                    warm_result.update(warm_dialogue())
             worker = threading.Thread(target=run_warmup, daemon=True)
             worker.start()
             while worker.is_alive():
@@ -509,6 +539,18 @@ def main() -> int:
         voice_settings = read_voice_settings(saves / "tlc_save.cfg")
         voice_report = run_startup_voice(voice_service, voice_settings, loading_notice, splash)
         voice_service.startup_report = voice_report
+        if voice_report["status"] == "cancelled":
+            return 1
+        if inkling:
+            warm_result = {}
+            worker = threading.Thread(target=lambda: warm_result.update(warm_inkling(backend)), daemon=True)
+            worker.start()
+            started = time.monotonic()
+            while worker.is_alive():
+                loading_notice("Verifying Inkling with voice resident (" + str(int(time.monotonic()-started)) + "s)")
+                worker.join(timeout=0.1)
+            dialogue_warmup = warm_result or {"status": "failed"}
+            model_log.write("\n[The Last Connection] Inkling combined startup probe: " + json.dumps(dialogue_warmup) + "\n")
         model_log.write("\n[The Last Connection] Voice startup: " + json.dumps(voice_report) + "\n")
         model_log.flush()
         def restart_model(cancelled):
@@ -519,6 +561,8 @@ def main() -> int:
                 "dialogue_profile": dialogue_profile,
                 "model_filename": model.name,
                 "dialogue_runtime": "b12927-inkling" if inkling else "standard",
+                "gpu_before": gpu_before,
+                "gpu_after_voice_and_dialogue": gpu_memory_snapshot() if inkling else [],
                 "dialogue_warmup": dialogue_warmup,
                 "voice_warmup": voice_report,
                 "cache_ram_mib": config.get("cache_ram_mib", 0),
