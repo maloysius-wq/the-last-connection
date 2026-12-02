@@ -58,7 +58,9 @@ elif command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi -L >/dev/null || { e
 else echo 'WSL cannot find the Windows-provided NVIDIA driver. Update the Windows NVIDIA driver; do not install a Linux driver.' >&2; exit 6; fi
 export LD_LIBRARY_PATH="$runtime/lib:/usr/lib/wsl/lib:${LD_LIBRARY_PATH:-}"
 for dir in /usr/local/cuda/lib64 /usr/local/cuda-12*/lib64 /usr/local/cuda-12*/targets/x86_64-linux/lib; do
-  if [ -f "$dir/libcudart.so.12" ]; then export LD_LIBRARY_PATH="$dir:$LD_LIBRARY_PATH"; break; fi
+  if [ -f "$dir/libcudart.so.12" ] || [ -f "$dir/libcublas.so.12" ] || [ -f "$dir/libcublasLt.so.12" ]; then
+    export LD_LIBRARY_PATH="$dir:$LD_LIBRARY_PATH"
+  fi
 done
 test -x "$runtime/inkwell" || { echo 'Runtime is not executable on this mounted drive' >&2; exit 4; }
 ldd "$runtime/inkwell" > /dev/null
