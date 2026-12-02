@@ -25,6 +25,9 @@ jobs:
           repository: ash-eriga/inkwell
           ref: b262f85713fa67085b1a1ac1ca46f7b727eb762c
           path: inkwell-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - name: Run standalone grammar tests
         run: |
           rustc --edition=2021 --test -O experiments/inkwell/tlc_goal_grammar.rs -o /tmp/tlc-grammar
