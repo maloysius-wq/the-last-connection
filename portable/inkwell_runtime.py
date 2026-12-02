@@ -58,9 +58,8 @@ set -eu
 runtime="$1"
 case "$(uname -r)" in *microsoft*WSL2*|*microsoft-standard*) ;; *) echo 'WSL2 required' >&2; exit 2;; esac
 test -e /dev/dxg || { echo 'WSL GPU is unavailable' >&2; exit 3; }
-if [ -x /usr/lib/wsl/lib/nvidia-smi ]; then /usr/lib/wsl/lib/nvidia-smi -L >/dev/null || { echo 'Windows NVIDIA driver is not exposing the GPU to WSL' >&2; exit 6; }
-elif command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi -L >/dev/null || { echo 'NVIDIA GPU is unavailable inside WSL' >&2; exit 6; }
-else echo 'WSL cannot find the Windows-provided NVIDIA driver. Update the Windows NVIDIA driver; do not install a Linux driver.' >&2; exit 6; fi
+test -x /usr/lib/wsl/lib/nvidia-smi || { echo 'WSL cannot find the Windows-provided NVIDIA driver. Update the Windows NVIDIA driver; do not install a Linux driver.' >&2; exit 6; }
+/usr/lib/wsl/lib/nvidia-smi -L >/dev/null || { echo 'Windows NVIDIA driver is not exposing the GPU to WSL' >&2; exit 6; }
 export LD_LIBRARY_PATH="$runtime/lib:/usr/lib/wsl/lib:${LD_LIBRARY_PATH:-}"
 for dir in /usr/local/cuda/lib64 /usr/local/cuda-12*/lib64 /usr/local/cuda-12*/targets/x86_64-linux/lib; do
   if [ -f "$dir/libcudart.so.12" ] || [ -f "$dir/libcublas.so.12" ] || [ -f "$dir/libcublasLt.so.12" ]; then
@@ -78,11 +77,12 @@ if ldd "$runtime/inkwell" | grep -q 'not found'; then ldd "$runtime/inkwell" >&2
 def wsl_gpu_snapshot(distro):
     try:
         probe=wsl(distro,"bash","-lc","test -x /usr/lib/wsl/lib/nvidia-smi && echo yes || echo no")
-        command="/usr/lib/wsl/lib/nvidia-smi" if probe=="yes" else "nvidia-smi"
-        output=wsl(distro,command,"--query-gpu=index,memory.total,memory.used,memory.free",
+        if probe!="yes":
+            raise RuntimeError("Windows-provided NVIDIA driver path is missing inside WSL.")
+        output=wsl(distro,"/usr/lib/wsl/lib/nvidia-smi","--query-gpu=index,memory.total,memory.used,memory.free",
                    "--format=csv,noheader,nounits",timeout=15)
     except (RuntimeError,OSError,subprocess.TimeoutExpired) as exc:
-        raise RuntimeError("WSL2 cannot access the NVIDIA GPU. Update the Windows NVIDIA driver with WSL support; do not install a Linux NVIDIA driver.") from exc
+        raise RuntimeError("WSL2 cannot access the Windows NVIDIA GPU driver. Update the Windows NVIDIA driver with WSL support; do not install a Linux NVIDIA driver.") from exc
     rows=[]
     try:
         for line in output.splitlines():
