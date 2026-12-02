@@ -49,8 +49,8 @@ jobs:
           free -h
           df -h .
           nproc
-          curl --fail --location --retry 3 -o llama.tar.gz https://github.com/ggml-org/llama.cpp/releases/download/b12723/llama-b12723-bin-ubuntu-x64.tar.gz
-          echo '51b4360c54a0f6d10e0b3deab6ad893982a9bbf8da05d307b518488552259cf4  llama.tar.gz' | sha256sum -c -
+          curl --fail --location --retry 3 -o llama.tar.gz https://github.com/ggml-org/llama.cpp/releases/download/b12927/llama-b12927-bin-ubuntu-x64.tar.gz
+          echo 'fcd6eb9f13aec787d1e506a8e6425abd08c97f38096faec8c537fdcee06146a0  llama.tar.gz' | sha256sum -c -
           mkdir -p llama
           tar -xzf llama.tar.gz -C llama
           curl --fail --location --retry 3 -o model.gguf "$MODEL_URL"
@@ -65,15 +65,30 @@ jobs:
           server=$(find llama -type f -name llama-server | head -n 1)
           test -n "$server"
           export LD_LIBRARY_PATH="$(dirname "$server"):${LD_LIBRARY_PATH:-}"
-          "$server" -m model.gguf --host 127.0.0.1 --port 8877 --alias tlc-eli -c 4096 -np 1 -ngl 0 --cache-ram 0 --jinja --reasoning off --reasoning-budget 0 >server.log 2>&1 &
+          "$server" -m model.gguf --host 127.0.0.1 --port 8877 --alias tlc-eli -c 4096 -np 1 -ngl 0 --cache-ram 0 --jinja --chat-template-kwargs '{"reasoning_effort":"none"}' >server.log 2>&1 &
           pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          trap 'tail -n 80 server.log; kill "$pid" 2>/dev/null || true' EXIT
           for i in $(seq 1 240); do
             if curl -fsS http://127.0.0.1:8877/health; then break; fi
             kill -0 "$pid" || { cat server.log; exit 1; }
             sleep 1
           done
           curl -fsS http://127.0.0.1:8877/health
+          python - <<'PY'
+          import json
+          from urllib.request import Request, urlopen
+          from ai_bridge.recovery_54b8.agent import GOAL_SCHEMA
+          payload = {"model":"tlc-eli","messages":[{"role":"system","content":"Return a conversation decision in the supplied JSON schema. No action. Reply naturally to the greeting."},{"role":"user","content":"Hello."}],"stream":False,"temperature":0.1,"max_tokens":620,"response_format":{"type":"json_schema","schema":GOAL_SCHEMA}}
+          req = Request("http://127.0.0.1:8877/v1/chat/completions",json.dumps(payload).encode(),{"Content-Type":"application/json"})
+          with urlopen(req,timeout=300) as res:
+              body = json.load(res)
+          print("INKLING PREFLIGHT",json.dumps(body),flush=True)
+          with open("preflight.json","w") as f:
+              json.dump(body,f,indent=2)
+          choice = body["choices"][0]
+          parsed = json.loads(choice["message"]["content"])
+          assert isinstance(parsed,dict) and parsed.get("kind")=="conversation" and parsed.get("goals")==[] and parsed.get("speech","").strip(), "Invalid greeting decision"
+          PY
           python -m tools.replay_neutral_intelligence --model "$MODEL_NAME" --profile "$PROFILE" --suite "$SUITE" --output report.json
       - uses: actions/upload-artifact@v4
         if: always()
@@ -81,4 +96,5 @@ jobs:
           name: inkling-neutral-${{ matrix.suite }}
           path: |
             report.json
+            preflight.json
             server.log
