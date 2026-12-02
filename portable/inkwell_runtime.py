@@ -131,6 +131,8 @@ class OwnedWslProcess:
     def terminate(self):
         try:
             wsl(self.distro,"bash","-c",STOP_SCRIPT,"tlc-inkwell-stop",self.token,timeout=15)
+        except (RuntimeError,OSError,subprocess.TimeoutExpired):
+            pass
         finally:
             if self.proc.poll() is None:
                 self.proc.terminate()
@@ -150,7 +152,7 @@ def start_inkwell_server(base, model, config, log, *, progress=lambda message:No
         raise RuntimeError("Selected WSL distribution is no longer available.")
     runtime=preflight(distro,folder)
     model_path=wsl(distro,"wslpath","-a",str(model))
-    cap=choose_cache_budget(gpu_snapshot()) if not config.get("inkwell_cache_mib") else config["inkwell_cache_mib"]
+    cap=choose_cache_budget(gpu_snapshot())
     token=uuid.uuid4().hex
     args=build_wsl_command(distro,runtime,model_path,cap,token)
     # The standalone test has a 120-minute ceiling; gameplay can last longer.
