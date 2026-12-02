@@ -18,6 +18,7 @@ def restore_previous_profile(config):
         else:
             result["dialogue_profile"] = previous
     result["inkling_offer_seen"] = True
+    result.pop("inkling_runtime", None)
     return result
 
 
@@ -40,32 +41,51 @@ def write_config_atomic(path, config):
     os.replace(temp, path)
 
 
-def choose_upgrade(base, config, *, force=False, choose=None, install=None):
+def choose_upgrade(base, config, *, force=False, choose=None, install=None, prepare_inkwell=None, report_error=None):
     """Return candidate config only; caller commits after successful initialization."""
     if not (base / "runtime/inkling/vulkan/llama-server.exe").is_file():
         return dict(config)
     if not force and (config.get("inkling_offer_seen") or
                       config.get("dialogue_profile") == INKLING_PROFILE):
         return dict(config)
-    choose = choose or model_choice_dialog
+    has_inkwell = (base / "runtime/inkwell-patched/inkwell").is_file()
     install = install or install_dialog
-    selected = choose(config.get("dialogue_profile") == INKLING_PROFILE)
+    selected = (choose(config.get("dialogue_profile") == INKLING_PROFILE) if choose else
+                model_choice_dialog(config.get("dialogue_profile") == INKLING_PROFILE, has_inkwell))
     if selected == "previous":
         return restore_previous_profile(config)
-    if selected != "inkling":
+    if selected not in ("inkling", "inkwell"):
         return dict(config)
+    distro = None
+    if selected == "inkwell":
+        try:
+            if not has_inkwell:
+                raise RuntimeError("Experimental Inkwell runtime not installed.")
+            from portable.inkwell_runtime import choose_existing_distro
+            distro, _ = (prepare_inkwell or choose_existing_distro)(base, config.get("inkwell_distro"))
+        except Exception as exc:
+            if report_error:
+                report_error(str(exc))
+            else:
+                from tkinter import messagebox
+                messagebox.showerror("Inkwell prerequisites unavailable", str(exc) + "\n\nYour current model is unchanged. Choose native Vulkan Inkling or your previous model from the shortcut.")
+            return dict(config)
     model = install(base)
     if model is None:
         return dict(config)
-    return select_verified_inkling(config, model)
+    result = select_verified_inkling(config, model)
+    result["inkling_runtime"] = "inkwell" if selected == "inkwell" else "llama.cpp"
+    if distro:
+        result["inkwell_distro"] = distro
+    return result
 
 
-def model_choice_dialog(active):
+def model_choice_dialog(active, has_inkwell=False):
     import tkinter as tk
     from tkinter import ttk
     root = tk.Tk()
     root.title("The Last Connection | Local intelligence upgrade")
-    root.geometry("510x270")
+    root.geometry("570x350" if has_inkwell else "510x270")
     root.resizable(False, False)
     result = ["cancel"]
     def finish(value):
@@ -77,7 +97,9 @@ def model_choice_dialog(active):
               "Your Qwen model, saves and voice settings remain intact.\n"
               "GPU performance is not yet validated; you can switch back.",
               wraplength=470, justify="center").pack(padx=20,pady=(0,14))
-    ttk.Button(root, text="Install / use Inkling", command=lambda:finish("inkling")).pack(pady=4)
+    if has_inkwell:
+        ttk.Button(root, text="Try Inkling + Inkwell (requires WSL2 CUDA 12)", command=lambda:finish("inkwell")).pack(pady=4)
+    ttk.Button(root, text="Try Inkling via native Windows Vulkan", command=lambda:finish("inkling")).pack(pady=4)
     ttk.Button(root, text="Use previous dialogue model", command=lambda:finish("previous")).pack(pady=4)
     ttk.Button(root, text="Not now", command=lambda:finish("cancel")).pack(pady=4)
     root.protocol("WM_DELETE_WINDOW",lambda:finish("cancel"))
