@@ -17,7 +17,7 @@ from ai_bridge.neutral_scene import NeutralSceneBackend, NeutralSceneCandidate
 from ai_bridge.neutral_intelligence import NeutralIntelligenceBackend, NeutralIntelligenceCandidate
 from ai_bridge.third_person_comprehension import ThirdPersonBackend
 from ai_bridge.inkling_experiment import InklingNeutralBackend
-from ai_bridge.inkwell_experiment import InkwellNeutralBackend
+from ai_bridge.inkwell_experiment import InkwellNeutralBackend, InkwellGrammarBackend
 from tools.replay_neutral_scene import CASES, POST_PICKUP_CASES, FIXTURE, PERSONA, held_world
 
 # Each row has an expected ordered plan and a distinct semantic criterion.
@@ -84,7 +84,7 @@ def run(profile, model, output, suite="all"):
     rows=[]
     with TemporaryDirectory() as folder:
         store=SessionStore(Path(folder))
-        backend={"neutral":NeutralIntelligenceBackend,"shipped":NeutralSceneBackend,"third_person":ThirdPersonBackend,"inkling":InklingNeutralBackend,"inkwell":InkwellNeutralBackend}[profile]()
+        backend={"neutral":NeutralIntelligenceBackend,"shipped":NeutralSceneBackend,"third_person":ThirdPersonBackend,"inkling":InklingNeutralBackend,"inkwell":InkwellNeutralBackend,"inkwell_grammar":InkwellGrammarBackend}[profile]()
         agent=(NeutralSceneCandidate if profile=="shipped" else NeutralIntelligenceCandidate)(backend,store,PERSONA)
 
         def record(suite, case, sid, user, expected, world, criterion, do_simulate=False):
@@ -133,7 +133,7 @@ def run(profile, model, output, suite="all"):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
-    parser.add_argument("--profile",choices=("neutral","shipped","third_person","inkling","inkwell"),required=True)
+    parser.add_argument("--profile",choices=("neutral","shipped","third_person","inkling","inkwell","inkwell_grammar"),required=True)
     parser.add_argument("--model",required=True)
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--suite",choices=("all","isolated","continuous","smoke"),default="all")
