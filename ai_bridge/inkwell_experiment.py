@@ -69,10 +69,11 @@ class NoRedirect(request.HTTPRedirectHandler):
 
 
 class InkwellTransport(InklingTransport):
-    def __init__(self, endpoint=ENDPOINT, model="inkling", *, opener=None):
+    def __init__(self, endpoint=ENDPOINT, model="inkling", *, opener=None, native_grammar=False):
         if endpoint != ENDPOINT:
             raise ValueError("Inkwell test endpoint must be loopback port 8877")
         super().__init__(endpoint=endpoint, model=model)
+        self.native_grammar = native_grammar
         self.opener = opener or request.build_opener(request.ProxyHandler({}), NoRedirect()).open
 
     def plan_goals(self, messages):
@@ -80,10 +81,13 @@ class InkwellTransport(InklingTransport):
                    "stream": False, "temperature": 0.1, "max_tokens": 1100,
                    "reasoning_effort": "none"}
         payload["messages"][0]["content"] += "\nReturn only the JSON object, without Markdown or extra text. Exact allowed schema: " + json.dumps(GOAL_SCHEMA, separators=(",", ":"))
+        if self.native_grammar:
+            payload["tlc_goal_grammar"] = True
+            payload["messages"][0]["content"] += "\nUse the exact field order kind, speech, emotion, goals; each goal uses action, target, argument."
         # Only retry a syntax failure, not a contradictory plan, truncated output,
         # network error or schema violation. Never feed rejected text back as context.
         deadline = time.monotonic() + 420
-        for attempt in range(2):
+        for attempt in range(1 if self.native_grammar else 2):
             if attempt:
                 payload["messages"][0]["content"] += (
                     "\nFORMAT CORRECTION: Your next answer must begin with { and end with }. "
@@ -103,6 +107,8 @@ class InkwellTransport(InklingTransport):
                 if len(raw) > 1_000_000:
                     raise ValueError("Oversized response")
                 body = json.loads(raw)
+                if self.native_grammar and body.get("tlc_goal_grammar") is not True:
+                    raise ValueError("Server did not acknowledge native TLC grammar")
                 choice = body["choices"][0]
                 content = choice["message"].get("content")
                 print("INKWELL TRANSPORT", json.dumps({"content": content,
@@ -112,7 +118,7 @@ class InkwellTransport(InklingTransport):
                 try:
                     return parse_proposal(content, choice.get("finish_reason"))
                 except json.JSONDecodeError:
-                    if attempt == 0:
+                    if attempt == 0 and not self.native_grammar:
                         print("INKWELL FORMAT RETRY: invalid JSON; discarded original response", flush=True)
                         continue
                     raise
@@ -126,3 +132,10 @@ class InkwellNeutralBackend(InklingNeutralBackend):
         super().__init__(*args, **kwargs)
         self.original = InkwellTransport(endpoint=self.endpoint, model="inkling")
         self.profile = "inkwell_neutral_experiment"
+
+
+class InkwellGrammarBackend(InkwellNeutralBackend):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.original = InkwellTransport(endpoint=self.endpoint, model="inkling", native_grammar=True)
+        self.profile = "inkwell_grammar_experiment"
