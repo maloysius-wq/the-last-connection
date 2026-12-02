@@ -1,4 +1,4 @@
-name: Inkling 2 Mini structured transport smoke test (evaluation only)
+name: Inkling 2 Mini full neutral comprehension comparison (evaluation only)
 on:
   push:
     branches: [test/inkling-2-mini]
@@ -20,14 +20,19 @@ permissions:
 jobs:
   compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
         include:
           - model: inkling-2-mini-ud-iq2-xxs
             profile: inkling
-            suite: smoke
+            suite: isolated
+            url: https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/19bf97a/Inkling-2-Mini-UD-IQ2_XXS.gguf
+            sha256: 2f953a44281cf861b19ccfdb2ce65f7648e1e92bda4af3729893604fd907c544
+          - model: inkling-2-mini-ud-iq2-xxs
+            profile: inkling
+            suite: continuous
             url: https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/19bf97a/Inkling-2-Mini-UD-IQ2_XXS.gguf
             sha256: 2f953a44281cf861b19ccfdb2ce65f7648e1e92bda4af3729893604fd907c544
     steps:
@@ -52,7 +57,7 @@ jobs:
           curl --fail --location --retry 3 -o model.gguf "$MODEL_URL"
           echo "$MODEL_SHA  model.gguf" | sha256sum -c -
           stat -c '%s bytes' model.gguf
-      - name: Run seven real-agent smoke scenarios
+      - name: Run full isolated or continuous regression suite
         env:
           MODEL_NAME: ${{ matrix.model }}
           PROFILE: ${{ matrix.profile }}
