@@ -99,6 +99,21 @@ class InstallerTests(unittest.TestCase):
         install.assert_not_called()
         report.assert_called_once()
 
+    def test_wsl_setup_started_does_not_download_or_change_config(self):
+        from unittest.mock import Mock
+        old={"model_path":"qwen.gguf","dialogue_profile":"nov23_exact"}
+        for name in ("runtime/inkling/vulkan/llama-server.exe","runtime/inkwell-patched/inkwell"):
+            p=self.base/name
+            p.parent.mkdir(parents=True,exist_ok=True)
+            p.touch()
+        install=Mock()
+        result=model_upgrade.choose_upgrade(
+            self.base,old,choose=lambda _: "inkwell",install=install,
+            prepare_inkwell=lambda *args:None,
+        )
+        self.assertEqual(result,old)
+        install.assert_not_called()
+
     def test_inkwell_selection_and_rollback(self):
         from portable.launcher import build_dialogue_backend, dialogue_agent_type
         from ai_bridge.inkwell_experiment import InkwellGrammarBackend
@@ -118,6 +133,7 @@ class InstallerTests(unittest.TestCase):
         self.assertIs(dialogue_agent_type(backend),NeutralIntelligenceCandidate)
         restored=model_upgrade.restore_previous_profile(result)
         self.assertEqual(restored["dialogue_profile"],"nov23_exact")
+        self.assertNotIn("inkwell_distro",restored)
         self.assertNotIn("inkling_runtime",restored)
 
     def test_gpu_budget_rejects_missing_or_busy_device(self):
