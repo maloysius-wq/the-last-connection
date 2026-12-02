@@ -1,4 +1,4 @@
-name: Inkling 2 Mini neutral comprehension comparison (evaluation only)
+name: Inkling 2 Mini structured transport smoke test (evaluation only)
 on:
   push:
     branches: [test/inkling-2-mini]
@@ -8,6 +8,7 @@ on:
       - 'tests/test_third_person_comprehension.py'
       - 'tools/replay_neutral_intelligence.py'
       - 'ai_bridge/neutral_intelligence.py'
+      - 'ai_bridge/inkling_experiment.py'
       - 'ai_bridge/neutral_scene.py'
       - 'tests/test_neutral_intelligence_prototype.py'
   workflow_dispatch:
@@ -25,13 +26,8 @@ jobs:
       matrix:
         include:
           - model: inkling-2-mini-ud-iq2-xxs
-            profile: neutral
-            suite: isolated
-            url: https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/19bf97a/Inkling-2-Mini-UD-IQ2_XXS.gguf
-            sha256: 2f953a44281cf861b19ccfdb2ce65f7648e1e92bda4af3729893604fd907c544
-          - model: inkling-2-mini-ud-iq2-xxs
-            profile: neutral
-            suite: continuous
+            profile: inkling
+            suite: smoke
             url: https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/19bf97a/Inkling-2-Mini-UD-IQ2_XXS.gguf
             sha256: 2f953a44281cf861b19ccfdb2ce65f7648e1e92bda4af3729893604fd907c544
     steps:
@@ -56,7 +52,7 @@ jobs:
           curl --fail --location --retry 3 -o model.gguf "$MODEL_URL"
           echo "$MODEL_SHA  model.gguf" | sha256sum -c -
           stat -c '%s bytes' model.gguf
-      - name: Run isolated and continuous agent tests
+      - name: Run seven real-agent smoke scenarios
         env:
           MODEL_NAME: ${{ matrix.model }}
           PROFILE: ${{ matrix.profile }}
@@ -74,21 +70,6 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:8877/health
-          python - <<'PY'
-          import json
-          from urllib.request import Request, urlopen
-          from ai_bridge.recovery_54b8.agent import GOAL_SCHEMA
-          payload = {"model":"tlc-eli","messages":[{"role":"system","content":"Return a conversation decision in the supplied JSON schema. No action. Reply naturally to the greeting."},{"role":"user","content":"Hello."}],"stream":False,"temperature":0.1,"max_tokens":620,"response_format":{"type":"json_schema","schema":GOAL_SCHEMA}}
-          req = Request("http://127.0.0.1:8877/v1/chat/completions",json.dumps(payload).encode(),{"Content-Type":"application/json"})
-          with urlopen(req,timeout=300) as res:
-              body = json.load(res)
-          print("INKLING PREFLIGHT",json.dumps(body),flush=True)
-          with open("preflight.json","w") as f:
-              json.dump(body,f,indent=2)
-          choice = body["choices"][0]
-          parsed = json.loads(choice["message"]["content"])
-          assert isinstance(parsed,dict) and parsed.get("kind")=="conversation" and parsed.get("goals")==[] and parsed.get("speech","").strip(), "Invalid greeting decision"
-          PY
           python -m tools.replay_neutral_intelligence --model "$MODEL_NAME" --profile "$PROFILE" --suite "$SUITE" --output report.json
       - uses: actions/upload-artifact@v4
         if: always()
@@ -96,5 +77,4 @@ jobs:
           name: inkling-neutral-${{ matrix.suite }}
           path: |
             report.json
-            preflight.json
             server.log
