@@ -122,6 +122,111 @@ INKLING_MODEL_SHA256 = "2f953a44281cf861b19ccfdb2ce65f7648e1e92bda4af3729893604f
 INKLING_MODEL_URL = "https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/19bf97a/" + INKLING_MODEL_FILENAME
 
 
+# The exact model used by the completed 46-scenario regression.
+INKLING_MAX_BYTES = 9_000_000_000
+INKLING_MIN_BYTES = 8_000_000_000
+
+
+def verify_inkling_model(path: Path, progress=None, cancelled=lambda: False) -> Path:
+    """Verify the full pinned hash, not just the filename or GGUF header."""
+    import hashlib
+    if not path.is_file():
+        raise RuntimeSetupError("Inkling model is missing.")
+    total = path.stat().st_size
+    if not INKLING_MIN_BYTES <= total <= INKLING_MAX_BYTES:
+        raise RuntimeSetupError("Inkling model has an unexpected size.")
+    digest = hashlib.sha256()
+    checked = 0
+    with path.open("rb") as handle:
+        while True:
+            if cancelled():
+                raise RuntimeSetupError("Model verification cancelled.")
+            chunk = handle.read(4 * 1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+            checked += len(chunk)
+            if progress:
+                progress("Verifying model", checked, total)
+    if digest.hexdigest() != INKLING_MODEL_SHA256:
+        raise RuntimeSetupError("Inkling model checksum mismatch. No model was activated.")
+    return path.resolve()
+
+
+def download_inkling_model(base: Path, progress=None, cancelled=lambda: False,
+                           opener=None) -> Path:
+    """Only called after explicit UI consent. Resume safely; atomically publish verified weights."""
+    opener = opener or request.urlopen
+    directory = base / "models"
+    directory.mkdir(parents=True, exist_ok=True)
+    final = directory / INKLING_MODEL_FILENAME
+    partial = directory / (INKLING_MODEL_FILENAME + ".part")
+    if final.exists():
+        return verify_inkling_model(final, progress, cancelled)
+    downloaded = partial.stat().st_size if partial.is_file() else 0
+    if downloaded > INKLING_MAX_BYTES:
+        raise RuntimeSetupError("Inkling partial download is unexpectedly large. Remove only the .part file.")
+    if shutil.disk_usage(directory).free + downloaded < INKLING_MAX_BYTES + 500_000_000:
+        raise RuntimeSetupError("Allow at least 9.5 GB free on the game drive.")
+    if cancelled():
+        raise RuntimeSetupError("Model installation cancelled.")
+    # A previous interruption may have occurred after the last byte arrived.
+    if downloaded >= INKLING_MIN_BYTES:
+        try:
+            verify_inkling_model(partial, progress, cancelled)
+        except RuntimeSetupError:
+            if cancelled():
+                raise
+        else:
+            partial.replace(final)
+            return final.resolve()
+    headers = {"User-Agent": "TheLastConnection/Inkling", "Accept-Encoding": "identity"}
+    if downloaded:
+        headers["Range"] = f"bytes={downloaded}-"
+    req = request.Request(INKLING_MODEL_URL, headers=headers)
+    try:
+        with opener(req, timeout=30) as response:
+            if not response.geturl().startswith("https://"):
+                raise RuntimeSetupError("Insecure model download redirect.")
+            status = response.status
+            if status not in (200, 206) or (status == 206 and not downloaded):
+                raise RuntimeSetupError("Unexpected model download response.")
+            if status == 206:
+                import re
+                match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", response.headers.get("Content-Range", ""))
+                if not match or int(match[1]) != downloaded or int(match[2]) != int(match[3]) - 1:
+                    raise RuntimeSetupError("Model download resume range did not match.")
+                expected = int(match[3])
+            else:
+                downloaded = 0
+                expected = int(response.headers.get("Content-Length", "0") or 0)
+            if expected and not INKLING_MIN_BYTES <= expected <= INKLING_MAX_BYTES:
+                raise RuntimeSetupError("Unexpected model download size.")
+            total = downloaded
+            with partial.open("ab" if status == 206 else "wb") as handle:
+                while True:
+                    if cancelled():
+                        raise RuntimeSetupError("Model download cancelled. Partial download retained.")
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > INKLING_MAX_BYTES:
+                        raise RuntimeSetupError("Model exceeds size limit.")
+                    handle.write(chunk)
+                    if progress:
+                        progress("Downloading Inkling", total, expected or None)
+            if expected and total != expected:
+                raise RuntimeSetupError("Model download interrupted. Partial download retained.")
+        verify_inkling_model(partial, progress, cancelled)
+        if cancelled():
+            raise RuntimeSetupError("Model activation cancelled.")
+        partial.replace(final)
+        return final.resolve()
+    except OSError as exc:
+        raise RuntimeSetupError(f"Inkling download interrupted: {exc}. Retry to resume.") from exc
+
+
 def runtime_candidates(base: Path, acceleration: str = "auto", *, inkling: bool = False) -> list[tuple[str, Path, int]]:
     """Vulkan for broad NVIDIA/AMD/Intel support; always keep CPU fallback."""
     if acceleration not in ("auto", "vulkan", "cpu"):
