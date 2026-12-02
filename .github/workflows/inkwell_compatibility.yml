@@ -1,0 +1,84 @@
+name: Inkwell transport grammar-free compatibility smoke (CPU proxy, not GPU)
+on:
+  push:
+    branches: [test/inkwell-acceleration]
+    paths:
+      - '.github/workflows/inkwell_compatibility.yml'
+      - 'ai_bridge/inkwell_experiment.py'
+      - 'portable/inkwell_probe.py'
+      - 'tests/test_inkwell_experiment.py'
+      - 'ai_bridge/third_person_comprehension.py'
+      - 'tests/test_third_person_comprehension.py'
+      - 'tools/replay_neutral_intelligence.py'
+      - 'ai_bridge/neutral_intelligence.py'
+      - 'ai_bridge/inkling_experiment.py'
+      - 'ai_bridge/neutral_scene.py'
+      - 'tests/test_neutral_intelligence_prototype.py'
+  workflow_dispatch:
+concurrency:
+  group: inkwell-compatibility-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - model: inkling-2-mini-ud-iq2-xxs
+            profile: inkwell
+            suite: smoke
+            url: https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/19bf97a/Inkling-2-Mini-UD-IQ2_XXS.gguf
+            sha256: 2f953a44281cf861b19ccfdb2ce65f7648e1e92bda4af3729893604fd907c544
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate agent and regression tests
+        run: python -m unittest discover -s tests -v
+      - name: Download and verify pinned runtime and model
+        env:
+          MODEL_URL: ${{ matrix.url }}
+          MODEL_SHA: ${{ matrix.sha256 }}
+        run: |
+          free -h
+          df -h .
+          nproc
+          curl --fail --location --retry 3 -o llama.tar.gz https://github.com/ggml-org/llama.cpp/releases/download/b12927/llama-b12927-bin-ubuntu-x64.tar.gz
+          echo 'fcd6eb9f13aec787d1e506a8e6425abd08c97f38096faec8c537fdcee06146a0  llama.tar.gz' | sha256sum -c -
+          mkdir -p llama
+          tar -xzf llama.tar.gz -C llama
+          curl --fail --location --retry 3 -o model.gguf "$MODEL_URL"
+          echo "$MODEL_SHA  model.gguf" | sha256sum -c -
+          stat -c '%s bytes' model.gguf
+      - name: Run grammar-free transport smoke on same GGUF via CPU llama.cpp (not Inkwell)
+        env:
+          MODEL_NAME: ${{ matrix.model }}
+          PROFILE: ${{ matrix.profile }}
+          SUITE: ${{ matrix.suite }}
+        run: |
+          server=$(find llama -type f -name llama-server | head -n 1)
+          test -n "$server"
+          export LD_LIBRARY_PATH="$(dirname "$server"):${LD_LIBRARY_PATH:-}"
+          "$server" -m model.gguf --host 127.0.0.1 --port 8877 --alias inkling -c 4096 -np 1 -ngl 0 --cache-ram 0 --jinja --chat-template-kwargs '{"reasoning_effort":"none"}' >server.log 2>&1 &
+          pid=$!
+          trap 'tail -n 80 server.log; kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 240); do
+            if curl -fsS http://127.0.0.1:8877/health; then break; fi
+            kill -0 "$pid" || { cat server.log; exit 1; }
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8877/health
+          python -m tools.replay_neutral_intelligence --model "$MODEL_NAME" --profile "$PROFILE" --suite "$SUITE" --output report.json
+          python -c 'import json; x=json.load(open("report.json")); s=x["summary"]["isolated"]; assert s["total"]==7 and s["exact_plans"]==7 and s["usable_replies"]==7, s'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inkwell-transport-proxy-${{ matrix.suite }}
+          path: |
+            report.json
+            server.log
