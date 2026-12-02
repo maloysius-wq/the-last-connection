@@ -131,6 +131,20 @@ If the model supplies a goal the physical engine cannot safely perform, you see 
 
 Eli can attempt unusual things such as knocking on the door, tapping a flashlight against the desk, dancing, or testing a wall. The small local GGUF interprets the physical intention and sends a freeform `experiment` to Godot, which actually moves/gestures and reports the attempt. An experiment by itself does not magically unlock doors, make new items or change breaker/puzzle state. Existing real puzzle actions like flipping the breaker, picking up the flashlight and entering a code still follow authoritative engine rules. A hypothetical suggestion or a question never authorizes a physical attempt.
 
+## Experimental Inkling + Inkwell CUDA setup
+
+The **Inkling + Inkwell** choice is an optional experimental Linux/CUDA backend. It now has a guided first-run setup:
+
+1. If no supported Ubuntu WSL distribution exists, the launcher asks permission to install WSL 2 and Ubuntu 22.04. Windows displays its normal administrator approval prompt. The Ubuntu data folder is placed beside the game on the same drive. Windows may require a restart.
+2. After Windows setup finishes, open **Ubuntu 22.04** once from the Start menu and create its Linux username and password. This is separate from your Windows login. Close the Ubuntu terminal when the shell prompt appears.
+3. Launch the game again and choose **Inkling + Inkwell**. The launcher checks that the Windows NVIDIA driver is visible inside WSL. If CUDA runtime libraries are missing, it asks permission to install NVIDIA's CUDA 12.6 runtime-library package inside Ubuntu.
+4. The CUDA package is `cuda-libraries-12-6`, not the full development toolkit or driver meta-package. It does **not** install a Linux NVIDIA driver. WSL passes through the Windows NVIDIA driver; do not install a Linux display/kernel driver in the WSL distribution.
+5. Only after WSL, GPU passthrough and CUDA libraries pass validation does the launcher offer the separate ~8.49 GB Inkling model download. The existing dialogue model, saves and voice settings remain available if setup is cancelled or fails.
+
+The first WSL installation needs Windows administrator approval and may require a restart. WSL 2 requires a supported Windows 10/11 build and virtualization support. CUDA acceleration requires a compatible NVIDIA Windows driver with WSL support. If those prerequisites are unavailable, choose **Inkling via native Windows Vulkan** instead.
+
+References: [Microsoft: Install WSL](https://learn.microsoft.com/en-us/windows/wsl/install) · [NVIDIA: CUDA on WSL](https://docs.nvidia.com/cuda/wsl-user-guide/) · [NVIDIA: CUDA 12.6 package types](https://docs.nvidia.com/cuda/archive/12.6.3/cuda-installation-guide-linux/index.html)
+
 ## Optional Chatterbox Nano voice (experimental)
 
 Close the game and double-click `SETUP_CHATTERBOX_NANO.cmd` in the portable folder.
