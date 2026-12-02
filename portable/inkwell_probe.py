@@ -174,8 +174,9 @@ def run_probe(distro, runtime, model, cap, output, suite):
                           gpu_loaded=gpu_snapshot())
             (output/"probe.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
             with (output/"replay.log").open("w",encoding="utf-8") as replay_log:
-                replay=subprocess.Popen([sys.executable,"-m","tools.replay_neutral_intelligence",
-                              "--profile","inkwell_grammar","--model",model,"--suite",suite,
+                replay_command=([sys.executable,"--internal-replay"] if getattr(sys,"frozen",False)
+                                else [sys.executable,"-m","tools.replay_neutral_intelligence"])
+                replay=subprocess.Popen(replay_command+["--profile","inkwell_grammar","--model",model,"--suite",suite,
                               "--output",str(output/"regression.json")],
                               stdout=replay_log,stderr=subprocess.STDOUT)
                 try:
