@@ -5,7 +5,8 @@ only complete, schema-valid JSON and leave engine authority and action gating
 unchanged. Do not salvage prose, code fences or partial action proposals.
 """
 import json
-from urllib import request, error
+import time
+from urllib import request
 from .inkling_experiment import InklingNeutralBackend, InklingTransport, inkling_messages, GOAL_SCHEMA, BackendUnavailable
 
 ENDPOINT = "http://127.0.0.1:8877/v1/chat/completions"
@@ -79,23 +80,45 @@ class InkwellTransport(InklingTransport):
                    "stream": False, "temperature": 0.1, "max_tokens": 1100,
                    "reasoning_effort": "none"}
         payload["messages"][0]["content"] += "\nReturn only the JSON object, without Markdown or extra text. Exact allowed schema: " + json.dumps(GOAL_SCHEMA, separators=(",", ":"))
-        req = request.Request(self.endpoint, json.dumps(payload).encode("utf-8"),
-                              {"Content-Type": "application/json"}, method="POST")
-        try:
-            with self.opener(req, timeout=420) as res:
-                raw = res.read(1_000_001)
-            if len(raw) > 1_000_000:
-                raise ValueError("Oversized response")
-            body = json.loads(raw)
-            choice = body["choices"][0]
-            content = choice["message"].get("content")
-            print("INKWELL TRANSPORT", json.dumps({"content": content,
-                  "finish_reason": choice.get("finish_reason"),
-                  "reasoning_chars": len(choice["message"].get("reasoning_content") or ""),
-                  "usage": body.get("usage")}, ensure_ascii=False), flush=True)
-            return parse_proposal(content, choice.get("finish_reason"))
-        except (OSError, ValueError, KeyError, TypeError, IndexError, RecursionError) as exc:
-            raise BackendUnavailable("Inkwell response rejected; no action authorized") from exc
+        # Only retry a syntax failure, not a contradictory plan, truncated output,
+        # network error or schema violation. Never feed rejected text back as context.
+        deadline = time.monotonic() + 420
+        for attempt in range(2):
+            if attempt:
+                payload["messages"][0]["content"] += (
+                    "\nFORMAT CORRECTION: Your next answer must begin with { and end with }. "
+                    "Place all spoken words in the speech string, never outside the object. "
+                    "Include kind, speech, emotion and goals, even for an ordinary question. "
+                    "Use an empty goals array for conversation or clarification. "
+                    "Interpret the original latest user message from scratch. No new action permission.")
+                payload["temperature"] = 0.0
+            try:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ValueError("Inference time budget exhausted")
+                req = request.Request(self.endpoint, json.dumps(payload).encode("utf-8"),
+                                      {"Content-Type": "application/json"}, method="POST")
+                with self.opener(req, timeout=remaining) as res:
+                    raw = res.read(1_000_001)
+                if len(raw) > 1_000_000:
+                    raise ValueError("Oversized response")
+                body = json.loads(raw)
+                choice = body["choices"][0]
+                content = choice["message"].get("content")
+                print("INKWELL TRANSPORT", json.dumps({"content": content,
+                      "attempt": attempt + 1, "finish_reason": choice.get("finish_reason"),
+                      "reasoning_chars": len(choice["message"].get("reasoning_content") or ""),
+                      "usage": body.get("usage")}, ensure_ascii=False), flush=True)
+                try:
+                    return parse_proposal(content, choice.get("finish_reason"))
+                except json.JSONDecodeError:
+                    if attempt == 0:
+                        print("INKWELL FORMAT RETRY: invalid JSON; discarded original response", flush=True)
+                        continue
+                    raise
+            except (OSError, ValueError, KeyError, TypeError, IndexError, RecursionError) as exc:
+                raise BackendUnavailable("Inkwell response rejected; no action authorized") from exc
+        raise BackendUnavailable("Inkwell format retry exhausted")
 
 
 class InkwellNeutralBackend(InklingNeutralBackend):
