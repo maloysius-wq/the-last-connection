@@ -24,6 +24,8 @@ from ai_bridge.scene_dialogue import IsolatedSceneBackend, IsolatedSceneCandidat
 from ai_bridge.neutral_scene import NeutralSceneBackend, NeutralSceneCandidate
 from ai_bridge.neutral_intelligence import NeutralIntelligenceCandidate
 from ai_bridge.inkling_experiment import InklingNeutralBackend
+from ai_bridge.inkwell_experiment import InkwellGrammarBackend
+from portable.inkwell_runtime import start_inkwell_server
 from ai_bridge.server import create_handler
 from ai_bridge.voice import LocalVoiceService, VoiceError, VoiceUnavailable, resolve_voice_engine
 from portable.supervisor import ModelSupervisor, exit_status, stop_child
@@ -37,6 +39,10 @@ from http.server import ThreadingHTTPServer
 
 
 class PortableSetupError(RuntimeError):
+    pass
+
+
+class ExperimentalStartupError(PortableSetupError):
     pass
 
 
@@ -138,7 +144,7 @@ def build_dialogue_backend(config: dict) -> LlamaCppBackend:
     """
     profile = config.get("dialogue_profile")
     if profile == INKLING_PROFILE:
-        return InklingNeutralBackend()
+        return InkwellGrammarBackend() if config.get("inkling_runtime")=="inkwell" else InklingNeutralBackend()
     if profile not in ("isolated_scene", "separated_dialogue", "quality_baseline",
                        "nov23_recovery", "nov23_exact", "experimental"):
         # Missing, blank, or unrecognized profile: use the current implementation.
@@ -435,7 +441,7 @@ def start_update_helper(base: Path, tag: str) -> None:
 
 
 
-def main() -> int:
+def main(*, force_previous=False) -> int:
     base = app_directory()
     saves = base / "user_data"
     logs = base / "logs"
@@ -450,10 +456,14 @@ def main() -> int:
         raise PortableSetupError("TheLastConnectionGame.exe is missing. Re-extract the complete portable ZIP.")
     # Keep the prior profile on disk until the chosen model and voice have initialized.
     saved_config = dict(config)
-    if sys.platform == "win32":
+    if force_previous:
+        config = restore_previous_profile(config)
+    elif sys.platform == "win32":
         config = choose_upgrade(base, config, force="--choose-dialogue" in sys.argv)
     inkling = config.get("dialogue_profile") == INKLING_PROFILE
-    runtime_candidates(base, config.get("acceleration", "auto"), inkling=inkling)
+    inkwell = inkling and config.get("inkling_runtime") == "inkwell"
+    if not inkwell:
+        runtime_candidates(base, config.get("acceleration", "auto"), inkling=inkling)
     if inkling:
         model = select_inkling_model(base, config)
     else:
@@ -481,6 +491,7 @@ def main() -> int:
     voice_service = None
     splash = None
     game_exit_code = 0
+    game_started = False
     pending_update = base / "updates" / "request.json"
     # Do not act on stale requests from a prior interrupted session.
     if pending_update.exists():
@@ -497,9 +508,13 @@ def main() -> int:
         # player's saved engine/profile from Godot rather than guessing here.
         gpu_before = gpu_memory_snapshot() if inkling else []
         voice_service = LocalVoiceService(base)
-        server_proc, acceleration, failed_attempts = start_model_server(
-            base, model, config, model_log, _ready, progress=loading_notice, env=env,
-        )
+        def start_selected(cancelled=lambda:False, progress=lambda message:None):
+            if inkwell:
+                return start_inkwell_server(base, model, config, model_log, progress=progress,
+                                             cancelled=cancelled, env=env)
+            return start_model_server(base, model, config, model_log, _ready,
+                                      progress=progress, env=env, cancelled=cancelled)
+        server_proc, acceleration, failed_attempts = start_selected(progress=loading_notice)
         # llama.cpp's own load-time warmup does not necessarily exercise
         # the chat endpoint. Generate a tiny discarded completion first.
         loading_notice("Warming up dialogue and prompt cache...")
@@ -554,13 +569,13 @@ def main() -> int:
         model_log.write("\n[The Last Connection] Voice startup: " + json.dumps(voice_report) + "\n")
         model_log.flush()
         def restart_model(cancelled):
-            return start_model_server(base, model, config, model_log, _ready,
-                                      env=env, cancelled=cancelled)
+            return start_selected(cancelled=cancelled)
         supervisor = ModelSupervisor(server_proc, acceleration, restart_model,
             logs / "runtime-status.json", {
                 "dialogue_profile": dialogue_profile,
                 "model_filename": model.name,
-                "dialogue_runtime": "b12927-inkling" if inkling else "standard",
+                "dialogue_runtime": "v0.1.3-tlc-grammar" if inkwell else ("b12927-inkling" if inkling else "standard"),
+                "inkwell_experimental": inkwell,
                 "gpu_before": gpu_before,
                 "gpu_after_voice_and_dialogue": gpu_memory_snapshot() if inkling else [],
                 "dialogue_warmup": dialogue_warmup,
@@ -582,7 +597,7 @@ def main() -> int:
         if splash:
             splash.destroy()
             splash = None
-        handler = create_handler(agent, "llama.cpp", updater=UpdateService(base),
+        handler = create_handler(agent, "inkwell" if inkwell else "llama.cpp", updater=UpdateService(base),
                                  voice=voice_service, runtime_status=supervisor.status,
                                  log_directory=logs, log_offsets=log_offsets)
         def start_bridge():
@@ -596,6 +611,7 @@ def main() -> int:
         with (logs / "game.log").open("a", encoding="utf-8") as game_log:
             child = subprocess.Popen([str(game)], cwd=str(base), env=env, stdout=game_log,
                                      stderr=subprocess.STDOUT)
+            game_started = True
             bridge_restarts = 0
             while child.poll() is None:
                 supervisor.tick(child)
@@ -615,6 +631,10 @@ def main() -> int:
                     pass
             game_exit_code = child.wait()
             supervisor.game_exited(game_exit_code)
+    except Exception as exc:
+        if inkling and not game_started:
+            raise ExperimentalStartupError(str(exc)) from exc
+        raise
     finally:
         if splash:
             splash.destroy()
@@ -668,7 +688,13 @@ def run_logged():
         code = 1
         try:
             logging.info("Launcher started (pid=%s)", os.getpid())
-            code = main()
+            try:
+                code = main()
+            except ExperimentalStartupError as exc:
+                logging.exception("Experimental dialogue failed before game startup")
+                notify("The experimental dialogue runtime could not initialize:\n\n"+str(exc)+
+                       "\n\nStarting the previous dialogue model instead. Your Inkling download and saves are preserved.",error=True)
+                code = main(force_previous=True)
         except Exception as exc:
             logging.exception("Launcher failed")
             notify(f"Local game runtime failed:\n\n{exc}\n\nSee logs/launcher.log.\nUse the Choose Dialogue Model shortcut to restore the previous model.", error=True)
