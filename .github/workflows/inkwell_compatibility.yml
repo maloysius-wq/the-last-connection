@@ -1,19 +1,5 @@
 name: Inkwell transport grammar-free compatibility smoke (CPU proxy, not GPU)
 on:
-  push:
-    branches: [test/inkwell-acceleration]
-    paths:
-      - '.github/workflows/inkwell_compatibility.yml'
-      - 'ai_bridge/inkwell_experiment.py'
-      - 'portable/inkwell_probe.py'
-      - 'tests/test_inkwell_experiment.py'
-      - 'ai_bridge/third_person_comprehension.py'
-      - 'tests/test_third_person_comprehension.py'
-      - 'tools/replay_neutral_intelligence.py'
-      - 'ai_bridge/neutral_intelligence.py'
-      - 'ai_bridge/inkling_experiment.py'
-      - 'ai_bridge/neutral_scene.py'
-      - 'tests/test_neutral_intelligence_prototype.py'
   workflow_dispatch:
 concurrency:
   group: inkwell-compatibility-${{ github.ref }}
