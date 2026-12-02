@@ -204,11 +204,6 @@ func _build_ui() -> void:
     world_viewport.own_world_3d = true
     world_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
     world_monitor.add_child(world_viewport)
-    # Keep the render target pixel dimensions identical to the visible camera
-    # panel. This lets Camera3D recompute its projection at every window size
-    # instead of scaling a fixed 960x600 image into a differently shaped panel.
-    world_monitor.resized.connect(_sync_world_viewport_size)
-    call_deferred("_sync_world_viewport_size")
     world = WorldScript.new()
     world_viewport.add_child(world)
 
@@ -322,25 +317,6 @@ func _build_ui() -> void:
     new_game.focus_mode = Control.FOCUS_NONE
     new_game.pressed.connect(_new_game)
     right.add_child(new_game)
-
-func _world_viewport_target_size(container_size: Vector2) -> Vector2i:
-    return Vector2i(maxi(2, roundi(container_size.x)),
-        maxi(2, roundi(container_size.y)))
-
-
-func _set_world_viewport_size(container_size: Vector2) -> void:
-    if not is_instance_valid(world_viewport):
-        return
-    var target_size := _world_viewport_target_size(container_size)
-    if world_viewport.size != target_size:
-        world_viewport.size = target_size
-
-
-func _sync_world_viewport_size() -> void:
-    if not is_instance_valid(world_monitor):
-        return
-    _set_world_viewport_size(world_monitor.size)
-
 
 func _message(speaker: String, text: String, emotion: String = "calm", prefetch_id: String = "") -> void:
     var line := "[" + speaker + "] " + text + "\n\n"
