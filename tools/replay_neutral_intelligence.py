@@ -76,7 +76,7 @@ def simulate(agent, sid, world, decision):
         events.append({"goal":goal,"simulated":True,"receipt":description})
     return events
 
-def run(profile, model, output):
+def run(profile, model, output, suite="all"):
     fixture=json.loads(FIXTURE.read_text(encoding="utf-8"))["world"]
     rows=[]
     with TemporaryDirectory() as folder:
@@ -105,16 +105,18 @@ def run(profile, model, output):
             output.write_text(json.dumps({"profile":profile,"model":model,"partial":True,"results":rows},ensure_ascii=False,indent=2),encoding="utf-8")
             print(json.dumps(row,ensure_ascii=False),flush=True)
 
-        for case,history,user,expected in CASES+POST_PICKUP_CASES:
-            post=case in {c[0] for c in POST_PICKUP_CASES}
-            world=held_world(fixture) if post else deepcopy(fixture)
-            facts=[{"action":"take","target":"flashlight","success":True,"description":world["last_observation"]}] if post else []
-            store.save(case,{"history":history,"facts":facts})
-            record("isolated",case,case,user,expected,world,"Review relevance, provenance, world truth and action scope.")
-        world=deepcopy(fixture)
-        sid="continuous"
-        for i,(user,expected,criterion) in enumerate(CONTINUOUS,1):
-            record("continuous",f"turn_{i:02d}",sid,user,expected,world,criterion,True)
+        if suite in ("all","isolated"):
+            for case,history,user,expected in CASES+POST_PICKUP_CASES:
+                post=case in {c[0] for c in POST_PICKUP_CASES}
+                world=held_world(fixture) if post else deepcopy(fixture)
+                facts=[{"action":"take","target":"flashlight","success":True,"description":world["last_observation"]}] if post else []
+                store.save(case,{"history":history,"facts":facts})
+                record("isolated",case,case,user,expected,world,"Review relevance, provenance, world truth and action scope.")
+        if suite in ("all","continuous"):
+            world=deepcopy(fixture)
+            sid="continuous"
+            for i,(user,expected,criterion) in enumerate(CONTINUOUS,1):
+                record("continuous",f"turn_{i:02d}",sid,user,expected,world,criterion,True)
     summary={}
     for suite in ("isolated","continuous"):
         subset=[r for r in rows if r["suite"]==suite]
@@ -129,5 +131,6 @@ if __name__=="__main__":
     parser.add_argument("--profile",choices=("neutral","shipped"),required=True)
     parser.add_argument("--model",required=True)
     parser.add_argument("--output",type=Path,required=True)
+    parser.add_argument("--suite",choices=("all","isolated","continuous"),default="all")
     args=parser.parse_args()
-    run(args.profile,args.model,args.output)
+    run(args.profile,args.model,args.output,args.suite)
