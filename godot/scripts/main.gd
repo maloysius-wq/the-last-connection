@@ -328,12 +328,18 @@ func _world_viewport_target_size(container_size: Vector2) -> Vector2i:
         maxi(2, roundi(container_size.y)))
 
 
-func _sync_world_viewport_size() -> void:
-    if not is_instance_valid(world_monitor) or not is_instance_valid(world_viewport):
+func _set_world_viewport_size(container_size: Vector2) -> void:
+    if not is_instance_valid(world_viewport):
         return
-    var target_size := _world_viewport_target_size(world_monitor.size)
+    var target_size := _world_viewport_target_size(container_size)
     if world_viewport.size != target_size:
         world_viewport.size = target_size
+
+
+func _sync_world_viewport_size() -> void:
+    if not is_instance_valid(world_monitor):
+        return
+    _set_world_viewport_size(world_monitor.size)
 
 
 func _message(speaker: String, text: String, emotion: String = "calm", prefetch_id: String = "") -> void:
