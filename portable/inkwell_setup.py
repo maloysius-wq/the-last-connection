@@ -32,6 +32,7 @@ def launch_wsl_install(location, *, shell_execute=None, wsl_path=None):
     if shell_execute is None:
         import ctypes
         shell_execute = ctypes.windll.shell32.ShellExecuteW
+        shell_execute.restype = ctypes.c_void_p
     if wsl_path is None:
         windir = Path(os.environ.get("WINDIR", r"C:\Windows"))
         wsl_path = windir / "System32" / "wsl.exe"
@@ -40,6 +41,7 @@ def launch_wsl_install(location, *, shell_execute=None, wsl_path=None):
     location.parent.mkdir(parents=True, exist_ok=True)
     params = f'--install --distribution {DISTRO} --location "{location}" --no-launch'
     result = shell_execute(None, "runas", str(wsl_path), params, str(location.parent), 1)
+    result = int(result or 0)
     if result == 1223:
         raise RuntimeError("Windows administrator approval was cancelled. No WSL changes were made.")
     if result <= 32:
