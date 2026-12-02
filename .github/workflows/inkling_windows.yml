@@ -5,10 +5,18 @@ on:
     branches: [test/inkling-windows]
     paths:
       - '.github/workflows/inkling_windows.yml'
+      - 'tools/smoke_inkling_windows.py'
+      - 'portable/**'
+      - 'ai_bridge/inkling_experiment.py'
+      - 'tests/test_inkling_windows.py'
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: inkling-windows-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-windows:
