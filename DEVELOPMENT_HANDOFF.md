@@ -8,6 +8,18 @@ First-person psychological horror surveillance game. Player communicates with El
 
 ## Current status (read this before historical entries)
 
+### December 2 user-reported Inkwell first-run blocker and guided setup
+
+Latest production release portable-2bc7d1c7a13bfd6c7f97098bfba518aadfde2b22 published successfully. User selected Inkling + Inkwell and received "No existing WSL2 distribution." This is an expected prerequisite gap in the first release, not a model or GTX 1060 failure. Current production code only detects existing distros and stops.
+
+Fix branch fix/inkwell-wsl-first-run-v2 adds a consent-based setup wizard:
+- If no supported Ubuntu distro exists, ask before starting elevated wsl.exe --install --distribution Ubuntu-22.04 --location <game-parent>-WSL-Ubuntu2204 --no-launch. Windows UAC approval and a possible reboot are explicit; WSL data is on the same drive as the game.
+- After reboot, user opens Ubuntu once and creates a Linux username/password. If not initialized, game opens a visible terminal and defers model download.
+- Once initialized, verify WSL GPU passthrough through /usr/lib/wsl/lib/nvidia-smi; use WSL-side VRAM measurements.
+- With explicit consent, install only NVIDIA cuda-libraries-12-6 via the official signed CUDA apt repo. Do NOT install cuda, cuda-12-6, cuda-runtime-12-6, cuda-drivers, or Linux display/kernel drivers. NVIDIA documents cuda-libraries-12-6 as runtime CUDA library packages only; WSL maps the Windows NVIDIA driver into Linux.
+- Only after WSL2, host-driver GPU passthrough, CUDA 12 libraries and runtime preflight pass does the existing installer offer the 8.49 GB model. Decline/setup stage returns unchanged config and previous model. Native Vulkan remains available.
+- portable/inkwell_setup.py, portable/inkwell_runtime.py, portable/model_upgrade.py, README and tests changed. Need verify Python/Godot/Windows package CI, inspect any failures, then PR. No local WSL/GPU test possible from GitHub hosted runners. After publication user will need to approve WSL install, restart if asked, create Ubuntu credentials, and approve CUDA runtime packages. Actual GTX 1060 inference remains unverified.
+
 ### December 2 production release: dynamic window and viewport resizing
 
 - **OFFICIAL RELEASE VERIFIED:** PR #74 squash merged as `c2310302801405e808c5d9894f436bd5b5016cac`. Main validation workflow `46978889801` and Windows build/publication workflow `46978889768` both **SUCCESS**. Latest release `portable-c2310302801405e808c5d9894f436bd5b5016cac` targets the exact merge commit and is published at https://github.com/maloysius-wq/the-last-connection/releases/tag/portable-c2310302801405e808c5d9894f436bd5b5016cac . Portable ZIP: 445,573,187 bytes; GitHub asset SHA256 `99e2aa2c0fe6776b2246bba5dfc428fcf0eaf6d37cff065ec6d0394ba1172069`; SHA256SUMS.txt 106 bytes, digest `fe5256d77e145d93201c38d6121fc5984f1ac1efbbaa8b7ff9f8232727a71e49`.
