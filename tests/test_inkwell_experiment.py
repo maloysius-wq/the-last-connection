@@ -3,7 +3,7 @@ import json
 import unittest
 from io import BytesIO
 from ai_bridge.inkwell_experiment import InkwellTransport, parse_proposal, ENDPOINT, BackendUnavailable
-from portable.inkwell_probe import build_wsl_command, validate_cap
+from portable.inkwell_probe import build_wsl_command, validate_cap, summarize_regression, summarize_samples
 
 GOOD={"kind":"conversation","speech":"Yes, I hear you.","emotion":"cautious","goals":[]}
 ACTION={"kind":"action","speech":"I'll pick it up.","emotion":"cautious",
@@ -97,6 +97,28 @@ class InkwellTests(unittest.TestCase):
     def test_native_mode_accepts_acknowledged_valid_json(self):
         body={"tlc_goal_grammar":True,"choices":[{"message":{"content":json.dumps(GOOD)},"finish_reason":"stop"}]}
         self.assertEqual(InkwellTransport(opener=lambda *a,**k:Response(json.dumps(body).encode()),native_grammar=True).plan_goals([{"role":"system","content":"Eli"}]),GOOD)
+
+    def test_probe_rejects_missing_or_failed_regression(self):
+        rows=[{"case":str(i),"exact_plan":True,"usable":True,"elapsed_ms":i*1000} for i in range(7)]
+        report={"profile":"inkwell_grammar","partial":False,"results":rows}
+        self.assertTrue(summarize_regression(report,"smoke")["structural_pass"])
+        self.assertFalse(summarize_regression(dict(report,partial=True),"smoke")["structural_pass"])
+        self.assertFalse(summarize_regression(dict(report,results=rows[:-1]),"smoke")["structural_pass"])
+        self.assertFalse(summarize_regression(dict(report,profile="inkwell"),"smoke")["structural_pass"])
+        rows[0]["exact_plan"]=False
+        self.assertFalse(summarize_regression(report,"smoke")["structural_pass"])
+        rows[0]["exact_plan"]=True
+        rows[0]["case"]=rows[1]["case"]
+        self.assertFalse(summarize_regression(report,"smoke")["structural_pass"])
+
+    def test_probe_peak_sampled_memory(self):
+        a={"index":0,"total_mib":6144,"used_mib":1000,"free_mib":5144}
+        b=dict(a,used_mib=5000,free_mib=1144)
+        c=dict(a,used_mib=3000,free_mib=3144)
+        result=summarize_samples([{"devices":[row]} for row in (a,b,c)])
+        self.assertEqual(result[0]["peak_sampled_used_mib"],5000)
+        self.assertEqual(result[0]["minimum_sampled_free_mib"],1144)
+        self.assertEqual(summarize_samples([]),{})
 
     def test_wsl_arguments_and_bounds(self):
         cmd=build_wsl_command("Ubuntu","/mnt/d/Game Folder/runtime/inkwell","/mnt/d/Game Folder/models/test.gguf",3584)
