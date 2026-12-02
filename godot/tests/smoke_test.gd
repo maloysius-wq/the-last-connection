@@ -22,6 +22,30 @@ func _run() -> void:
     await process_frame
     var world = app.get("world")
     _expect(world != null, "Main initializes the 3D world")
+    _expect(str(ProjectSettings.get_setting("display/window/stretch/aspect")) == "expand",
+        "Window aspect changes expand the canvas without non-uniform stretching")
+    var world_monitor: SubViewportContainer = app.get("world_monitor")
+    var world_viewport: SubViewport = app.get("world_viewport")
+    _expect(world_monitor != null and world_viewport != null,
+        "Camera feed has an explicitly managed SubViewport")
+    if world_monitor != null and world_viewport != null:
+        _expect(world_monitor.stretch, "Camera feed delegates resizing to Godot's responsive SubViewportContainer")
+        var original_window_size := root.size
+        for test_size in [Vector2i(960, 540), Vector2i(1280, 720),
+                Vector2i(1600, 1000), Vector2i(1920, 1080), Vector2i(2560, 1080)]:
+            root.size = test_size
+            await process_frame
+            await process_frame
+            var expected_viewport_size := Vector2i(roundi(world_monitor.size.x),
+                roundi(world_monitor.size.y))
+            _expect(world_monitor.size.x > 0 and world_monitor.size.y > 0
+                and world_viewport.size == expected_viewport_size,
+                "3D render target automatically matches window resize " + str(test_size))
+        root.size = original_window_size
+        await process_frame
+        await process_frame
+        _expect(world_viewport.size == Vector2i(roundi(world_monitor.size.x),
+            roundi(world_monitor.size.y)), "3D render target returns to the original window size")
     if world == null:
         quit(1)
         return
