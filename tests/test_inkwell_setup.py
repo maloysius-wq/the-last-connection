@@ -54,6 +54,24 @@ class InkwellSetupTests(unittest.TestCase):
                 shell_execute=lambda *args: 33,
             )
 
+    def test_wsl_gpu_snapshot_reads_passthrough_memory(self):
+        calls=[]
+        def fake_wsl(distro,*args,**kwargs):
+            calls.append((distro,args))
+            if "test -x" in args[-1]:
+                return "yes"
+            return "0, 6144, 512, 5632"
+        with patch.object(inkwell_setup.runtime,"wsl",side_effect=fake_wsl):
+            rows=inkwell_setup.runtime.wsl_gpu_snapshot("Ubuntu-22.04")
+        self.assertEqual(rows,[{"index":0,"total_mib":6144,"used_mib":512,"free_mib":5632}])
+        self.assertEqual(calls[0][0],"Ubuntu-22.04")
+        self.assertIn("/usr/lib/wsl/lib/nvidia-smi",calls[1][1][0])
+
+    def test_wsl_gpu_snapshot_reports_missing_host_driver(self):
+        with patch.object(inkwell_setup.runtime,"wsl",side_effect=RuntimeError("not found")):
+            with self.assertRaisesRegex(RuntimeError,"Windows NVIDIA driver"):
+                inkwell_setup.runtime.wsl_gpu_snapshot("Ubuntu-22.04")
+
     def test_cuda_scripts_install_runtime_libraries_without_linux_driver(self):
         for version, repo in (("22.04", "ubuntu2204"), ("24.04", "ubuntu2404")):
             script = inkwell_setup.cuda_install_script(version)
