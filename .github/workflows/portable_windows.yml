@@ -12,7 +12,7 @@ on:
       - 'tools/prepare_eli_asset.py'
       - 'tools/eli_asset_tools/convert.mjs'
   push:
-    branches: [main]
+    branches: [main, test/inkwell-acceleration]
     tags: ['portable-v*']
     paths:
       - '.github/workflows/portable_windows.yml'
@@ -25,11 +25,12 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   build-windows:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -124,6 +125,45 @@ jobs:
             }
             Write-Host "$backend llama.cpp server packaged ($((Get-Item $server).Length) bytes)"
           }
+      - name: Bundle separate checksum-pinned Inkling Windows runtimes
+        shell: pwsh
+        run: |
+          $hashes = @{ cpu='b69818710c098cb5bc8ea523916e9ea655d7247c1bd16a37853af6f81d5e018d'; vulkan='c46118e5519f1b5f3718f6326cf3fb68bfc1b7e0dfd103ee70ace4a95f086ad8' }
+          foreach ($mode in @('cpu','vulkan')) {
+            $name = "llama-b12927-bin-win-$mode-x64.zip"
+            $zip = Join-Path $env:RUNNER_TEMP $name
+            Invoke-WebRequest "https://github.com/ggml-org/llama.cpp/releases/download/b12927/$name" -OutFile $zip
+            if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hashes[$mode]) { throw 'Inkling runtime checksum mismatch' }
+            $extract = Join-Path $env:RUNNER_TEMP "inkling-$mode"
+            Expand-Archive $zip -DestinationPath $extract -Force
+            $server = Get-ChildItem $extract -Filter llama-server.exe -Recurse | Select-Object -First 1
+            if (!$server) { throw 'Missing Inkling server' }
+            $target = "dist/TheLastConnection/runtime/inkling/$mode"
+            New-Item -ItemType Directory -Force -Path $target | Out-Null
+            Copy-Item "$($server.Directory.FullName)/*" $target -Recurse -Force
+            if (!(Test-Path "$target/llama-server.exe")) { throw 'Missing separate runtime binary' }
+          }
+          Copy-Item 'portable/SETUP_INKLING.cmd','portable/setup_inkling.ps1','portable/CHOOSE_DIALOGUE_MODEL.cmd' 'dist/TheLastConnection/'
+      - name: Retrieve exact verified Pascal build artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip=Join-Path $env:RUNNER_TEMP 'inkwell-pinned.zip'
+          $headers=@{ Authorization="Bearer $env:GH_TOKEN"; 'User-Agent'='TLC-CI'; Accept='application/vnd.github+json' }
+          Invoke-WebRequest -Uri 'https://api.github.com/repos/maloysius-wq/the-last-connection/actions/artifacts/15646290249/zip' -Headers $headers -OutFile $zip
+          $hash=(Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne '6ac205e831e1e9b55cfdaf82fb9b7579bfb1402c41fb85cd474fc092eabf0cd9') { throw "Pinned runtime archive hash mismatch: $hash" }
+          $target='dist/TheLastConnection/runtime/inkwell-patched'
+          Expand-Archive -LiteralPath $zip -DestinationPath $target
+          if (!(Test-Path "$target/inkwell" -PathType Leaf) -or !(Test-Path "$target/lib" -PathType Container)) { throw 'Unexpected artifact layout' }
+          $base=(Resolve-Path $target).Path
+          $manifest=[ordered]@{}
+          Get-ChildItem -LiteralPath $base -File -Recurse | ForEach-Object {
+            $key=[IO.Path]::GetRelativePath($base,$_.FullName).Replace('\','/')
+            $manifest[$key]=(Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          $manifest | ConvertTo-Json | Set-Content "$target/files.sha256.json" -Encoding utf8
       - name: Bundle fully offline microphone and Eli voice engines
         shell: pwsh
         run: |
@@ -270,7 +310,7 @@ jobs:
           $tag = "portable-$env:GITHUB_SHA"
           # Retry transient GitHub API failures. Stage as draft so the updater
           # never sees an incomplete release, and don't overwrite published assets.
-          $notes = "Windows portable build with in-game updater, local dialogue and optional native Nano voice. No GGUF weights bundled."
+          $notes = "Windows portable build with in-game updater, local dialogue, optional experimental Inkling (native Vulkan or WSL2 Inkwell), and optional native Nano voice. Previous dialogue remains the default; no GGUF weights bundled. Inkwell requires existing WSL2 CUDA 12 support. Hardware performance unverified."
           function Read-Release {
             $raw = gh release view $tag --json tagName,isDraft,targetCommitish,assets 2>$null
             if ($LASTEXITCODE -eq 0) { return ($raw | ConvertFrom-Json) }
