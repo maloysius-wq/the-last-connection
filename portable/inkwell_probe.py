@@ -36,7 +36,12 @@ done
 if ldd "$runtime/inkwell" | grep -q 'not found'; then ldd "$runtime/inkwell"; exit 3; fi
 test -e /dev/dxg || { echo 'WSL GPU is unavailable'; exit 4; }
 export INKWELL_VRAM_CAP_MB="$cap" INKWELL_RUNTIME_RESERVE_MB=128
-export GGML_PASCAL_GRAPHS=1 INKWELL_PREFILL_CHUNK=1024
+# Pinned v0.1.3 chunked prefill dereferences EXL3 descriptors even for
+# GGUF IQ2_XXS (runner.rs:6302). Its serial teacher-forced prompt path
+# dispatches GGUF projections through ggml MMQ instead.
+# Keep CUDA enabled; do not bypass the structured inference gate.
+export GGML_PASCAL_GRAPHS=1 INKWELL_NO_PREFILL=1 RUST_BACKTRACE=1
+echo "Inkwell GGUF compatibility: serial prompt processing (CUDA), chunked EXL3 prefill disabled"
 export TLC_INKWELL_PROBE_TOKEN="$token"
 unset INKWELL_NO_VRAMCAP INKWELL_NO_CACHE_BUDGET
 # A time limit also protects against abandoned diagnostic processes.
