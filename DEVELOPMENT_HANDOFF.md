@@ -8,11 +8,26 @@ First-person psychological horror surveillance game. Player communicates with El
 
 ## Current status (read this before historical entries)
 
+### December 3: updater and Ubuntu release verified
+
+- PR #80 merged at a09ad6a59feb5a92509355cc09753c7a3153a1a1. Main validation 47211993165 and Windows packaging/publication 47211993300 SUCCESS. Published portable-a09ad6a59feb5a92509355cc09753c7a3153a1a1 includes standalone recovery updater (SHA256 2f7e632166d194c27d846c02e0ae9ce26741190fb0349943fb3e417252b852b5). Actual user installation remains unverified. PR #81 exact-head CI passed before integration; rerun checks on integrated branch. Direct WSL inference is still experimental and hardware viability unverified.
+
 ### December 3: Inkwell serial-prefill retest disconnect
 
 - Latest logs after PR #79 confirm serial prefill active, model checksum valid, GTX 1060 recognized, server listening, Nano CUDA warmup 109.078 s, then combined probe disconnected at 307.0 s. No new explicit panic/OOM in the log. Pinned Inkwell server.rs has 30s socket read/write operation timeouts but no 300s generation deadline; nonstreaming waits on worker events without sending a response until done. WSL localhost relay idle timeout is a plausible, unproven explanation; serial GGUF prefill may still be too slow. Candidate now routes portable inference requests through /usr/bin/python3 within selected WSL distro over Linux loopback, with JSON via stdin, bounded timeout and strict existing grammar/schema checks. No new engine/model download. Tests mock WSL transport; no physical Pascal GPU test available.
 - User screenshot after PR #79: "Inkling did not pass its startup inference probe: Inkwell response rejected; no action authorized (Remote end closed connection without response)." This is HTTP transport failure, not proof of malformed model output, GPU OOM or the earlier EXL3 panic. Latest failed llama-server.log and launcher.log needed; no new local retry required to collect them. Do not claim root cause fixed. 
 - Separate candidate fix/inkwell-startup-isolation runs strict actual structured inference before voice initialization for Inkwell, then retains strict combined probe. Reports phase, process exit code, before/after GPU snapshots and transport reason to log; avoids lengthy Nano warmup if dialogue already fails. Preserves previous backend and voice preferences. Tests cover failed connection, process exit, valid response. No changes to model, cache budget, grammar, or runtime binary. PR #80 independently handles updater and Ubuntu readiness; check its exact-head CI and publish separately.
+
+### December 3: keep Ubuntu setup alive until ready
+
+- User explicitly requests waiting for Ubuntu instead of the repeated Finish Ubuntu setup popup and forced restart. PR #80 now uses a cancellable indeterminate progress dialog, polls WSL registration after approved installation and shell readiness thereafter, retries individual probes (30s each) indefinitely until success or cancellation, opens an interactive Ubuntu terminal once after repeated failures, and continues GPU/CUDA/model preparation in the same launcher invocation. Actual Windows-required reboot remains unavoidable. No distro restart, reinstallation, credential automation or model re-download is triggered by readiness timeouts. Tests simulate delayed registration, cold start, first run and cancellation; actual WSL interaction remains hardware-dependent.
+
+### December 3: resilient updater and recovery helper
+
+- PR #79 published as portable-db7b31f1479512ab4fbe7934a614077b32312a1b, main validation 47201830192 and Windows publication 47201830111 SUCCESS. Local GGUF inference result after serial-prefill change not yet supplied.
+- User reports recurrent Windows update file locks requiring manual cleanup. Candidate branch fix/updater-owned-process-recovery replaces root-directory swap with verified managed-file transaction, leaves config/user_data/models/logs and unknown top-level entries in place, journals rollback and automatically rolls back interrupted updates for the same installation. Unique helper/stage/backup paths; per-install OS lock. Windows cleanup verifies executable location on the same process handle before termination, WSL cleanup matches exact Inkwell executable in running distros only. Never shuts down WSL, Explorer, unrelated processes, or disables antivirus. Retry and best-effort Restart Manager lock diagnostics. Legacy unbound backups retained rather than blindly deleted or restored. A standalone recovery updater asset with folder picker and SHA256 is published by future Windows release builds to bootstrap machines stuck on older helpers.
+- Tests include Windows process termination scope, open root, rollback, recovery, transient locks and existing preservation. Candidate requires exact-head CI, main release and real user update testing. Do not imply all Windows kernel/third-party locks can be forced safely. If rollback cannot restore, preserve journal and staging rather than deleting data. Old updater cannot gain new behavior until upgraded or new standalone helper is launched.
+
 
 ### December 3: GGUF-specific prefill panic identified
 

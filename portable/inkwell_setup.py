@@ -10,6 +10,7 @@ import os
 import queue
 import subprocess
 import threading
+import time
 
 from portable import inkwell_runtime as runtime
 
@@ -57,7 +58,7 @@ def distro_initialized(distro, *, runner=subprocess.run):
     try:
         result = runner(
             ["wsl.exe", "--distribution", distro, "--exec", "/bin/true"],
-            capture_output=True, timeout=8,
+            capture_output=True, timeout=30,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         return result.returncode == 0
@@ -71,6 +72,101 @@ def open_distro_first_run(distro, *, popen=subprocess.Popen):
         ["wsl.exe", "--distribution", distro],
         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
     )
+
+
+def wait_for_ubuntu(distro, *, wait_for_registration=False, cancelled=lambda: False,
+                    progress=lambda message: None, retry_wait=time.sleep):
+    """Keep the selected setup alive through cold starts and Linux account creation.
+
+    A failed readiness probe is not proof of unfinished setup. Each individual
+    probe has a timeout; the overall wait ends only on readiness or cancellation.
+    Never start more than one interactive Ubuntu terminal automatically.
+    """
+    registered = not wait_for_registration
+    failures = 0
+    terminal_opened = False
+    while not cancelled():
+        if not registered:
+            progress("Waiting for Windows to register " + distro +
+                     ". Follow any Windows setup prompts; restart only if Windows requires it.")
+            registered = distro in runtime.available_distros()
+            if not registered:
+                retry_wait(2)
+                continue
+        progress("Waiting for " + distro + " to respond. Setup will resume automatically.")
+        if distro_initialized(distro):
+            return not cancelled()
+        if cancelled():
+            return False
+        failures += 1
+        if failures >= 2 and not terminal_opened:
+            try:
+                open_distro_first_run(distro)
+                terminal_opened = True
+            except OSError:
+                # The distribution may still be initializing; keep probing.
+                pass
+        if terminal_opened:
+            progress("Ubuntu is still starting. If its terminal asks for a Linux username "
+                     "and password, complete that setup. You do not need to restart the game.")
+        retry_wait(2)
+    return False
+
+
+def _wait_for_ubuntu_dialog(distro, *, wait_for_registration=False):
+    import tkinter as tk
+    from tkinter import ttk
+    root = tk.Tk()
+    root.title("The Last Connection | Waiting for Ubuntu")
+    root.geometry("560x235")
+    root.resizable(False, False)
+    ttk.Label(root, text="Preparing Ubuntu for Inkwell", font=("Segoe UI", 14, "bold")).pack(pady=(18, 8))
+    detail = tk.StringVar(value="Checking Ubuntu readiness. Setup continues automatically.")
+    ttk.Label(root, textvariable=detail, wraplength=510, justify="center").pack(padx=20, pady=6)
+    bar = ttk.Progressbar(root, length=480, mode="indeterminate")
+    bar.pack(pady=10)
+    bar.start(12)
+    events = queue.Queue()
+    cancelled = threading.Event()
+    result = [False]
+    def cancel():
+        cancelled.set()
+        button.configure(state="disabled")
+        detail.set("Cancelling the readiness check. Installed files and models will be preserved.")
+    button = ttk.Button(root, text="Cancel and use previous model", command=cancel)
+    button.pack(pady=5)
+    root.protocol("WM_DELETE_WINDOW", cancel)
+    def worker():
+        try:
+            ready = wait_for_ubuntu(distro, wait_for_registration=wait_for_registration,
+                cancelled=cancelled.is_set, retry_wait=cancelled.wait,
+                progress=lambda message: events.put(("progress", message)))
+            events.put(("done", ready))
+        except Exception as exc:
+            events.put(("error", exc))
+    def poll():
+        try:
+            while True:
+                event, value = events.get_nowait()
+                if event == "progress":
+                    if not cancelled.is_set():
+                        detail.set(value)
+                else:
+                    result[0] = value
+                    bar.stop()
+                    root.destroy()
+                    return
+        except queue.Empty:
+            pass
+        root.after(150, poll)
+    threading.Thread(target=worker, daemon=True).start()
+    root.after(150, poll)
+    root.mainloop()
+    if cancelled.is_set():
+        return False
+    if isinstance(result[0], Exception):
+        raise result[0]
+    return result[0] is True
 
 
 def cuda_libraries_ready(distro, *, run=runtime.wsl):
@@ -200,8 +296,8 @@ def _install_progress_dialog(distro):
 def prepare_inkwell(base, preferred=None):
     """Prepare an isolated Ubuntu+CUDA runtime, returning (distro, runtime path).
 
-    Returns None when the user declines or when a reboot / first-run Linux
-    account setup is required. The model is not downloaded in those cases.
+    Returns None only when the user declines or cancels setup. Waits for Ubuntu
+    registration and readiness in the same launch, before downloading the model.
     """
     from tkinter import messagebox
     folder = runtime.verify_bundle(Path(base))
@@ -223,32 +319,20 @@ def prepare_inkwell(base, preferred=None):
         ):
             return None
         launch_wsl_install(location)
-        messagebox.showinfo(
-            "WSL2 setup started",
-            "Windows has started installing WSL2 and Ubuntu 22.04.\n\n"
-            "Follow any Windows prompts and restart if requested. Then open Ubuntu 22.04 once "
-            "from the Start menu and create its Linux username and password. "
-            "After that, launch the game and select Inkling + Inkwell again.",
-        )
-        return None
-
-    if preferred in supported:
-        distro = preferred
-    elif "Ubuntu-22.04" in supported:
-        distro = "Ubuntu-22.04"
-    elif len(supported) == 1:
-        distro = supported[0]
+        distro = DISTRO
+        wait_for_registration = True
     else:
-        distro = "Ubuntu-24.04" if "Ubuntu-24.04" in supported else "Ubuntu"
+        wait_for_registration = False
+        if preferred in supported:
+            distro = preferred
+        elif "Ubuntu-22.04" in supported:
+            distro = "Ubuntu-22.04"
+        elif len(supported) == 1:
+            distro = supported[0]
+        else:
+            distro = "Ubuntu-24.04" if "Ubuntu-24.04" in supported else "Ubuntu"
 
-    if not distro_initialized(distro):
-        open_distro_first_run(distro)
-        messagebox.showinfo(
-            "Finish Ubuntu setup",
-            "A Ubuntu terminal has been opened. Complete its one-time setup by creating a Linux "
-            "username and password (this is separate from your Windows login). When you reach "
-            "the shell prompt, close the terminal, then launch the game and select Inkwell again.",
-        )
+    if not _wait_for_ubuntu_dialog(distro, wait_for_registration=wait_for_registration):
         return None
 
     # Verify GPU passthrough before downloading CUDA packages or the 8.49 GB model.

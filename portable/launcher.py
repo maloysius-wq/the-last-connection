@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from urllib import request, error
 
 from ai_bridge.agent import Agent, LlamaCppBackend, SessionStore
@@ -456,16 +457,17 @@ def start_update_helper(base: Path, tag: str) -> None:
     updater = base / "TheLastConnectionUpdater.exe"
     if not updater.is_file():
         raise PortableSetupError("Updater executable is missing. Re-extract the complete portable ZIP.")
-    helper_dir = base.parent / ".TheLastConnection-updater"
-    helper_dir.mkdir(parents=True, exist_ok=True)
+    helper_dir = base.parent / (".TheLastConnection-updater-" + uuid.uuid4().hex)
+    helper_dir.mkdir(parents=True, exist_ok=False)
     helper = helper_dir / "TheLastConnectionUpdater.exe"
     shutil.copy2(updater, helper)
     # PyInstaller onefile must unpack outside the folder we're about to swap.
-    temp = base.parent / ".TheLastConnection-update-temp"
+    temp = helper_dir / "temp"
     temp.mkdir(parents=True, exist_ok=True)
     helper_env = os.environ.copy()
     helper_env["TEMP"] = str(temp)
     helper_env["TMP"] = str(temp)
+    helper_env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     subprocess.Popen([
         str(helper), "--base", str(base), "--tag", tag,
         "--parent-pid", str(os.getpid()),
