@@ -255,6 +255,9 @@ def install_staged(base: Path, staging: Path, backup: Path, progress=None, clean
 
 def recover_interrupted(base, progress=None, cleanup=None):
     """Resume rollback only for a journal explicitly bound to this install."""
+    # Windows may report the same folder via an 8.3 short path or its long name.
+    # Resolve the installation before comparing it with the canonical journal.
+    base = Path(base).resolve()
     for backup in sorted(base.parent.glob(".TheLastConnection-previous-*")):
         journal = backup / "transaction.json"
         if not journal.is_file() or linked_path(backup):
