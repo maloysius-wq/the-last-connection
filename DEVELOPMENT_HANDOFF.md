@@ -8,6 +8,13 @@ First-person psychological horror surveillance game. Player communicates with El
 
 ## Current status (read this before historical entries)
 
+### December 3: guided Inkwell setup production publication and admission follow-up
+
+- **OFFICIAL RELEASE VERIFIED:** PR #76 merged at `1e46d6694c49fcd8e130e5aff7e6c19de06faaf3`. Main prototype validation 47128847088 and Windows build/publication 47128847066 both SUCCESS. Latest release `portable-1e46d6694c49fcd8e130e5aff7e6c19de06faaf3` is published against that exact commit, not draft or prerelease. ZIP 445,583,645 bytes, SHA256 `d375e8490842a4de851ca24f450fcf6eb7723cc7d768e351c64162ffd49dab11`; SHA256SUMS.txt 106 bytes, SHA256 `c8fa117a475e51f06d92eb32299ff9c756975875d1642aa5f09b29575f535150`. The December 2 first-run entry below is historical; its requested merge and publication are complete.
+- Follow-up PR #77 (fix/inkwell-pre-download-admission) applies the existing 3584 MiB cache-budget admission policy immediately after WSL GPU detection, before CUDA packages or 8.49 GB model download. The startup check remains; thresholds, existing models, default backend, saves, and voice are unchanged. Added regression for insufficient VRAM. Await exact-head CI and release verification before claiming this additional guard is published.
+- Next priority: actual local WSL2/Ubuntu setup and GTX 1060 inference, including sustained dialogue latency, grammar/semantic correctness and concurrent Nano CUDA voice/Godot VRAM. Do not infer successful hardware testing from hosted CI. Preserve native Vulkan fallback and existing model configuration. No new gameplay features until the current blocker is assessed.
+
+
 ### December 2 user-reported Inkwell first-run blocker and guided setup
 
 Latest production release portable-2bc7d1c7a13bfd6c7f97098bfba518aadfde2b22 published successfully. User selected Inkling + Inkwell and received "No existing WSL2 distribution." This is an expected prerequisite gap in the first release, not a model or GTX 1060 failure. Current production code only detects existing distros and stops.
