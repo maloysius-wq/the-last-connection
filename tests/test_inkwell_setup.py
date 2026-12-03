@@ -113,17 +113,20 @@ class InkwellSetupTests(unittest.TestCase):
         self.assertNotIn("cuda-drivers", command[-1])
         self.assertEqual(kwargs["timeout"], 1800)
 
-    def test_no_distro_offers_guided_install_and_returns_without_model(self):
+    def test_no_distro_waits_for_registration_then_continues_setup(self):
         with patch.object(inkwell_setup.runtime, "verify_bundle", return_value=self.base), \
              patch.object(inkwell_setup.runtime, "available_distros", return_value=[]), \
              patch.object(inkwell_setup, "launch_wsl_install") as install, \
              patch("tkinter.messagebox.askyesno", return_value=True), \
-             patch("tkinter.messagebox.showinfo") as info:
+             patch.object(inkwell_setup, "_wait_for_ubuntu_dialog", return_value=True) as wait, \
+             patch.object(inkwell_setup.runtime, "wsl_gpu_snapshot", return_value=[{"index":0,"total_mib":6144,"used_mib":500,"free_mib":5644}]), \
+             patch.object(inkwell_setup, "cuda_libraries_ready", return_value=True), \
+             patch.object(inkwell_setup.runtime, "preflight", return_value="/mnt/d/game/runtime"):
             result = inkwell_setup.prepare_inkwell(self.base)
-        self.assertIsNone(result)
+        self.assertEqual(result, ("Ubuntu-22.04", "/mnt/d/game/runtime"))
         install.assert_called_once()
         self.assertIn("WSL-Ubuntu2204", str(install.call_args.args[0]))
-        info.assert_called_once()
+        wait.assert_called_once_with("Ubuntu-22.04", wait_for_registration=True)
 
     def test_no_distro_cancel_does_not_start_install(self):
         with patch.object(inkwell_setup.runtime, "verify_bundle", return_value=self.base), \
@@ -133,21 +136,48 @@ class InkwellSetupTests(unittest.TestCase):
             self.assertIsNone(inkwell_setup.prepare_inkwell(self.base))
         install.assert_not_called()
 
-    def test_first_run_opens_visible_ubuntu_terminal_and_defers_model(self):
+    def test_cold_start_waits_and_continues_without_opening_terminal(self):
+        with patch.object(inkwell_setup, "distro_initialized", side_effect=[False, True]) as probe, \
+             patch.object(inkwell_setup, "open_distro_first_run") as launch:
+            self.assertTrue(inkwell_setup.wait_for_ubuntu("Ubuntu-22.04", retry_wait=lambda _: None))
+        self.assertEqual(probe.call_count, 2)
+        launch.assert_not_called()
+
+    def test_first_run_opens_terminal_once_and_waits_until_ready(self):
+        with patch.object(inkwell_setup, "distro_initialized", side_effect=[False, False, False, False, True]) as probe, \
+             patch.object(inkwell_setup, "open_distro_first_run") as launch:
+            self.assertTrue(inkwell_setup.wait_for_ubuntu("Ubuntu-22.04", retry_wait=lambda _: None))
+        self.assertEqual(probe.call_count, 5)
+        launch.assert_called_once_with("Ubuntu-22.04")
+
+    def test_waits_for_registration_before_probing(self):
+        with patch.object(inkwell_setup.runtime, "available_distros", side_effect=[[], [], ["Ubuntu-22.04"]]) as listed, \
+             patch.object(inkwell_setup, "distro_initialized", return_value=True) as probe:
+            self.assertTrue(inkwell_setup.wait_for_ubuntu("Ubuntu-22.04",
+                wait_for_registration=True, retry_wait=lambda _: None))
+        self.assertEqual(listed.call_count, 3)
+        probe.assert_called_once_with("Ubuntu-22.04")
+
+    def test_cancel_wait_keeps_model_unchanged(self):
         with patch.object(inkwell_setup.runtime, "verify_bundle", return_value=self.base), \
              patch.object(inkwell_setup.runtime, "available_distros", return_value=["Ubuntu-22.04"]), \
-             patch.object(inkwell_setup, "distro_initialized", return_value=False), \
-             patch.object(inkwell_setup, "open_distro_first_run") as launch, \
-             patch("tkinter.messagebox.showinfo") as info:
-            result = inkwell_setup.prepare_inkwell(self.base)
-        self.assertIsNone(result)
-        launch.assert_called_once_with("Ubuntu-22.04")
-        info.assert_called_once()
+             patch.object(inkwell_setup, "_wait_for_ubuntu_dialog", return_value=False), \
+             patch.object(inkwell_setup.runtime, "wsl_gpu_snapshot") as gpu:
+            self.assertIsNone(inkwell_setup.prepare_inkwell(self.base))
+        gpu.assert_not_called()
+
+    def test_cancel_polling_stops_without_opening_terminal(self):
+        cancelled = Mock(side_effect=[False, True])
+        with patch.object(inkwell_setup, "distro_initialized", return_value=False), \
+             patch.object(inkwell_setup, "open_distro_first_run") as launch:
+            self.assertFalse(inkwell_setup.wait_for_ubuntu("Ubuntu-22.04",
+                cancelled=cancelled, retry_wait=lambda _: None))
+        launch.assert_not_called()
 
     def test_cuda_libraries_are_installed_only_after_consent(self):
         with patch.object(inkwell_setup.runtime, "verify_bundle", return_value=self.base), \
              patch.object(inkwell_setup.runtime, "available_distros", return_value=["Ubuntu-22.04"]), \
-             patch.object(inkwell_setup, "distro_initialized", return_value=True), \
+             patch.object(inkwell_setup, "_wait_for_ubuntu_dialog", return_value=True), \
              patch.object(inkwell_setup.runtime, "wsl_gpu_snapshot", return_value=[{"index":0,"total_mib":6144,"used_mib":500,"free_mib":5644}]), \
              patch.object(inkwell_setup, "cuda_libraries_ready", return_value=False), \
              patch.object(inkwell_setup, "_install_progress_dialog") as install, \
@@ -160,7 +190,7 @@ class InkwellSetupTests(unittest.TestCase):
     def test_insufficient_vram_stops_before_cuda_or_model_download(self):
         with patch.object(inkwell_setup.runtime, "verify_bundle", return_value=self.base), \
              patch.object(inkwell_setup.runtime, "available_distros", return_value=["Ubuntu-22.04"]), \
-             patch.object(inkwell_setup, "distro_initialized", return_value=True), \
+             patch.object(inkwell_setup, "_wait_for_ubuntu_dialog", return_value=True), \
              patch.object(inkwell_setup.runtime, "wsl_gpu_snapshot", return_value=[{"index":0,"total_mib":6144,"used_mib":2048,"free_mib":4096}]), \
              patch.object(inkwell_setup, "cuda_libraries_ready") as libraries, \
              patch.object(inkwell_setup.runtime, "preflight") as preflight, \
@@ -174,7 +204,7 @@ class InkwellSetupTests(unittest.TestCase):
     def test_declining_cuda_libraries_keeps_existing_configuration(self):
         with patch.object(inkwell_setup.runtime, "verify_bundle", return_value=self.base), \
              patch.object(inkwell_setup.runtime, "available_distros", return_value=["Ubuntu-22.04"]), \
-             patch.object(inkwell_setup, "distro_initialized", return_value=True), \
+             patch.object(inkwell_setup, "_wait_for_ubuntu_dialog", return_value=True), \
              patch.object(inkwell_setup.runtime, "wsl_gpu_snapshot", return_value=[{"index":0,"total_mib":6144,"used_mib":500,"free_mib":5644}]), \
              patch.object(inkwell_setup, "cuda_libraries_ready", return_value=False), \
              patch.object(inkwell_setup, "_install_progress_dialog") as install, \

@@ -1,8 +1,8 @@
 """Standalone Windows updater executable. Runs outside the game's install folder.
 
-It verifies GitHub release SHA-256, validates the ZIP, swaps folders only
-*after* the game launcher is gone, preserves local data by same-volume moves,
-rolls back on failure, and relaunches the game.
+It verifies GitHub release SHA-256, validates the ZIP, replaces managed files
+without moving the installation or private data, rolls back on failure, and
+relaunches the game.
 """
 from __future__ import annotations
 
@@ -13,11 +13,14 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
 from urllib import request
 import zipfile
+import uuid
+from portable.update_cleanup import stop_install_processes, stop_install_wsl, installation_lock, locking_processes
 
 from portable.update_service import ASSET_NAME, HASH_NAME, UpdateError, fetch_latest_release, TAG_RE
 
@@ -115,7 +118,7 @@ def unpack_verified(archive: Path, staging: Path, expected_tag: str) -> None:
                 raise UpdateError("Unsafe file path inside update archive.")
             if ((info.external_attr >> 16) & 0o170000) == 0o120000:
                 raise UpdateError("Update archive contains an unsupported symbolic link.")
-            if rel.parts[0] in PRESERVE or rel.parts[0] in ("updates", "temp"):
+            if rel.parts[0].casefold() in (*PRESERVE, "updates", "temp"):
                 raise UpdateError("Update archive attempted to replace private user data.")
         zf.extractall(staging)
     for name in REQUIRED:
@@ -135,7 +138,7 @@ def unpack_verified(archive: Path, staging: Path, expected_tag: str) -> None:
         raise UpdateError("Update lacks an inference runtime.")
 
 
-def rename_with_retry(source: Path, destination: Path, progress=None, *, attempts: int = 31) -> None:
+def rename_with_retry(source: Path, destination: Path, progress=None, *, attempts: int = 61, cleanup=None) -> None:
     """Allow Windows time to release transient file/working-directory locks.
 
     Never overwrite an existing destination, escalate permissions, or kill
@@ -152,56 +155,162 @@ def rename_with_retry(source: Path, destination: Path, progress=None, *, attempt
             if not retryable:
                 raise
             if attempt + 1 == attempts:
+                holders = locking_processes(source)
+                detail = (" Lock holders: " + ", ".join(holders)) if holders else ""
                 raise UpdateError(
                     "Windows would not release the folder or file: " + str(source) +
-                    ". Close game-related processes, Explorer windows and terminals using this folder, "
-                    "or restart Windows, then retry. Original error: " + str(exc)
+                    ". Automatic game-process cleanup and retries were exhausted. "
+                    "An external application or Windows permission may still be blocking it." + detail + " Original error: " + str(exc)
                 ) from exc
+            if cleanup and attempt % 5 == 0:
+                cleanup()
             if progress and attempt % 5 == 0:
                 progress("Waiting for Windows to release " + source.name + "...")
             time.sleep(1)
 
 
-def install_staged(base: Path, staging: Path, backup: Path, progress=None) -> None:
-    """Same-volume atomic renames where available, with explicit rollback."""
+def linked_path(path):
+    try:
+        info = path.lstat()
+        return path.is_symlink() or bool(getattr(info, "st_file_attributes", 0) &
+            getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+    except FileNotFoundError:
+        return False
+
+
+def install_staged(base: Path, staging: Path, backup: Path, progress=None, cleanup=None) -> None:
+    """Replace release-managed files, never rename the install root or private data.
+
+    Backup old files before placing new ones; keep unknown top-level files.
+    Leave the rollback directory intact if restoration itself fails.
+    """
     if backup.exists():
-        raise UpdateError("An older update backup exists. Do not overwrite it automatically.")
+        raise UpdateError("Refusing to overwrite an existing update backup.")
     for name in REQUIRED[:2]:
         if not (base / name).is_file():
             raise UpdateError("This isn't a valid The Last Connection installation.")
-    old_moved = False
-    new_moved = False
-    preserved: list[str] = []
+    def files_at(path):
+        if linked_path(path):
+            raise UpdateError("Refusing to traverse a linked update path: " + str(path))
+        if path.is_dir():
+            for child in path.iterdir():
+                yield from files_at(child)
+        elif path.exists():
+            yield path
+    # Enumerate before changing anything, including obsolete files in managed trees.
+    roots = list(staging.iterdir())
+    protected = {*PRESERVE, "updates", "temp"}
+    if any(p.name.casefold() in protected for p in roots):
+        raise UpdateError("Release attempted to replace private data.")
+    incoming = sorted((p.relative_to(staging) for root in roots for p in files_at(root)),
+                      key=lambda p: (p.name == "build-info.json", str(p)))
+    old = sorted((p.relative_to(base) for root in roots for p in files_at(base / root.name)), key=str)
+    # Reject file/directory layout conflicts rather than deleting directories or links.
+    for rel in incoming:
+        target = base / rel
+        if target.is_dir() or any(p.is_file() for p in target.parents if p != base and base in p.parents):
+            raise UpdateError("Existing file layout conflicts with update: " + str(rel))
+    backup.mkdir()
+    journal = backup / "transaction.json"
+    data = {"base": str(base.resolve()), "stage": str(staging.resolve()),
+            "old": [p.as_posix() for p in old], "new": [p.as_posix() for p in incoming],
+            "committed": False}
+    def save_journal():
+        tmp = journal.with_suffix(".tmp")
+        with tmp.open("w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        tmp.replace(journal)
+    save_journal()
+    moved_old, moved_new = [], []
+    def move(source, target):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        rename_with_retry(source, target, progress, cleanup=cleanup)
     try:
-        rename_with_retry(base, backup, progress)
-        old_moved = True
-        rename_with_retry(staging, base, progress)
-        new_moved = True
-        for name in PRESERVE:
-            source = backup / name
-            if source.exists():
-                if (base / name).exists():
-                    raise UpdateError("New release collides with saved user data: " + name)
-                rename_with_retry(source, base / name, progress)
-                preserved.append(name)
-    except Exception:
-        if old_moved:
-            for name in reversed(preserved):
-                source = base / name
-                if source.exists():
-                    rename_with_retry(source, backup / name, progress)
-            if new_moved and base.exists():
-                shutil.rmtree(base)
-            if backup.exists():
-                rename_with_retry(backup, base, progress)
-        raise
-    if backup.exists():
+        for rel in old:
+            move(base / rel, backup / "files" / rel)
+            moved_old.append(rel)
+        for rel in incoming:
+            move(staging / rel, base / rel)
+            moved_new.append(rel)
+        data["committed"] = True
+        save_journal()
+    except Exception as exc:
         try:
-            shutil.rmtree(backup)
-        except OSError:
-            # A successful upgrade is not undone just because stale old binaries
-            # could not be deleted. Leave for manual cleanup.
-            pass
+            for rel in reversed(moved_new):
+                move(base / rel, staging / rel)
+            for rel in reversed(moved_old):
+                move(backup / "files" / rel, base / rel)
+        except Exception as rollback:
+            raise UpdateError("Update rollback was blocked. Original files are retained in " +
+                              str(backup) + ". Do not delete this backup. " + str(rollback)) from exc
+        data["committed"] = True  # Rollback completed; no original files remain in backup.
+        save_journal()
+        shutil.rmtree(backup, ignore_errors=True)
+        raise
+    # The live build is complete. An undeletable obsolete backup cannot block the next update.
+    shutil.rmtree(backup, ignore_errors=True)
+
+
+def recover_interrupted(base, progress=None, cleanup=None):
+    """Resume rollback only for a journal explicitly bound to this install."""
+    # Windows may report the same folder via an 8.3 short path or its long name.
+    # Resolve the installation before comparing it with the canonical journal.
+    base = Path(base).resolve()
+    for backup in sorted(base.parent.glob(".TheLastConnection-previous-*")):
+        journal = backup / "transaction.json"
+        if not journal.is_file() or linked_path(backup):
+            continue
+        try:
+            data = json.loads(journal.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue  # Unknown backup: never delete or guess.
+        if data.get("base") != str(base.resolve()) or data.get("committed") is True:
+            continue
+        stage = Path(data["stage"])
+        suffix = backup.name.removeprefix(".TheLastConnection-previous-")
+        if (stage.parent != base.parent or stage.name != ".TheLastConnection-staging-" + suffix
+                or not stage.is_dir() or linked_path(stage)):
+            raise UpdateError("Incomplete rollback staging; original backup retained: " + str(backup))
+        def safe_list(key):
+            result = []
+            for item in data[key]:
+                p = PurePosixPath(item)
+                if (p.is_absolute() or not p.parts or ".." in p.parts or ":" in item or "\\" in item
+                        or p.parts[0].casefold() in (*PRESERVE, "updates", "temp")):
+                    raise UpdateError("Unsafe recovery journal; backup retained.")
+                result.append(Path(*p.parts))
+            return result
+        old, new = safe_list("old"), safe_list("new")
+        if progress:
+            progress("Recovering interrupted update before installing...")
+        if cleanup:
+            cleanup()
+        def restore(source, target):
+            # Journal paths may not cross reparse points or escape their roots.
+            for p in (source, target, *source.parents, *target.parents):
+                if linked_path(p):
+                    raise UpdateError("Linked recovery path; backup retained: " + str(p))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            rename_with_retry(source, target, progress, cleanup=cleanup)
+        for rel in reversed(new):
+            if not (stage / rel).exists() and (base / rel).is_file():
+                restore(base / rel, stage / rel)
+        for rel in reversed(old):
+            source = backup / "files" / rel
+            if source.is_file():
+                restore(source, base / rel)
+        # After successful rollback no original files remain in the backup.
+        data["committed"] = True
+        tmp = journal.with_suffix(".tmp")
+        with tmp.open("w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        tmp.replace(journal)
+        shutil.rmtree(backup, ignore_errors=True)
+        shutil.rmtree(stage, ignore_errors=True)
 
 
 def run_update(base: Path, tag: str, progress=None, getter=fetch_latest_release,
@@ -209,16 +318,22 @@ def run_update(base: Path, tag: str, progress=None, getter=fetch_latest_release,
     if not TAG_RE.fullmatch(tag):
         raise UpdateError("Invalid update tag.")
     base = base.resolve()
-    if not base.is_dir() or not (base / "TheLastConnection.exe").is_file():
+    if not base.is_dir() or base == base.parent:
         raise UpdateError("Invalid game installation folder.")
+    def cleanup():
+        stop_install_processes(base, progress)
+        stop_install_wsl(base, progress)
+    recover_interrupted(base, progress, cleanup)
+    if not all((base / name).is_file() for name in REQUIRED[:2]):
+        raise UpdateError("Invalid game installation folder. Select the folder containing both game executables.")
     release = getter()
     if release["tag"] != tag:
         raise UpdateError("A newer release is available. Check for updates again.")
-    stage = base.parent / (".TheLastConnection-staging-" + str(os.getpid()))
-    archive = base.parent / (".TheLastConnection-download-" + str(os.getpid()) + ".zip")
-    backup = base.parent / ".TheLastConnection-previous"
-    if backup.exists() or stage.exists():
-        raise UpdateError("An older update staging or backup folder exists. Resolve it before installing.")
+    nonce = uuid.uuid4().hex
+    stage = base.parent / (".TheLastConnection-staging-" + nonce)
+    archive = base.parent / (".TheLastConnection-download-" + nonce + ".zip")
+    backup = base.parent / (".TheLastConnection-previous-" + nonce)
+    # Legacy backups are unbound to an install; leave them intact.
     try:
         downloader(release["download_url"], archive, release["size"], progress)
         if progress:
@@ -230,12 +345,22 @@ def run_update(base: Path, tag: str, progress=None, getter=fetch_latest_release,
         unpack_verified(archive, stage, tag)
         if progress:
             progress("Installing update and protecting your saves...")
-        install_staged(base, stage, backup, progress)
+        cleanup()
+        install_staged(base, stage, backup, progress, cleanup=cleanup)
     finally:
         if archive.exists():
-            archive.unlink()
-        if stage.exists():
+            try:
+                archive.unlink()
+            except OSError:
+                pass
+        if stage.exists() and not backup.exists():
             shutil.rmtree(stage, ignore_errors=True)
+        elif stage.exists() and (backup / "transaction.json").is_file():
+            try:
+                if json.loads((backup / "transaction.json").read_text(encoding="utf-8")).get("committed") is True:
+                    shutil.rmtree(stage, ignore_errors=True)
+            except (OSError, ValueError):
+                pass
 
 
 def _show_error(message: str) -> None:
@@ -248,11 +373,45 @@ def _show_error(message: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--base", required=True)
-    parser.add_argument("--tag", required=True)
+    parser.add_argument("--base")
+    parser.add_argument("--tag")
     parser.add_argument("--parent-pid", type=int, default=0)
     args = parser.parse_args()
+    if not args.base or not args.tag:
+        if os.name != "nt":
+            parser.error("--base and --tag are required")
+        import tkinter
+        from tkinter import filedialog, messagebox
+        chooser = tkinter.Tk()
+        chooser.withdraw()
+        try:
+            folder = args.base or filedialog.askdirectory(title="Select your The Last Connection installation", mustexist=True)
+            if not folder:
+                return 0
+            args.base = folder
+            args.tag = args.tag or fetch_latest_release()["tag"]
+            if not messagebox.askyesno("The Last Connection recovery updater",
+                "Install the latest verified update into:\n" + folder +
+                "\n\nAll processes running from this game installation will close. Saves, models and voice settings remain intact. Continue?"):
+                return 0
+        except Exception as exc:
+            messagebox.showerror("The Last Connection Update", str(exc))
+            return 1
+        finally:
+            chooser.destroy()
     base = Path(args.base).resolve()
+    if getattr(sys, "frozen", False) and Path(sys.executable).resolve().is_relative_to(base):
+        helper_dir = base.parent / (".TheLastConnection-updater-" + uuid.uuid4().hex)
+        helper_dir.mkdir()
+        helper = helper_dir / "TheLastConnectionUpdater.exe"
+        shutil.copy2(sys.executable, helper)
+        env = os.environ.copy()
+        env["TEMP"] = env["TMP"] = str(helper_dir)
+        # A PyInstaller onefile child must unpack independently.
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        subprocess.Popen([str(helper), "--base", str(base), "--tag", args.tag,
+                          "--parent-pid", str(os.getpid())], cwd=str(base.parent), env=env)
+        return 0
     # A manually started helper must not hold the game folder as its CWD.
     os.chdir(base.parent)
     log_path = base.parent / ".TheLastConnection-update.log"
@@ -280,8 +439,14 @@ def main() -> int:
             label.pack(padx=15, pady=30)
             window.update()
         log("Starting update " + args.tag)
-        wait_for_parent(args.parent_pid)
-        run_update(base, args.tag, progress=progress)
+        with installation_lock(base):
+            try:
+                wait_for_parent(args.parent_pid, seconds=15)
+            except UpdateError:
+                progress("Launcher did not exit cleanly; closing verified game-owned processes.")
+                stop_install_processes(base, progress)
+                wait_for_parent(args.parent_pid, seconds=15)
+            run_update(base, args.tag, progress=progress)
         log("Installation completed successfully.")
         if window:
             window.destroy()

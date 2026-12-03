@@ -306,7 +306,9 @@ jobs:
             (Resolve-Path 'dist/TheLastConnection').Path, $archive,
             [System.IO.Compression.CompressionLevel]::Optimal, $false)
           $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  TheLastConnection-Windows-Portable.zip" | Set-Content -Encoding utf8 'SHA256SUMS.txt'
+          $recovery = Join-Path (Get-Location).Path 'dist/TheLastConnectionUpdater.exe'
+          $recoveryHash = (Get-FileHash $recovery -Algorithm SHA256).Hash.ToLowerInvariant()
+          @("$hash  TheLastConnection-Windows-Portable.zip", "$recoveryHash  TheLastConnectionUpdater.exe") | Set-Content -Encoding utf8 'SHA256SUMS.txt'
           $tag = "portable-$env:GITHUB_SHA"
           # Retry transient GitHub API failures. Stage as draft so the updater
           # never sees an incomplete release, and don't overwrite published assets.
@@ -326,7 +328,7 @@ jobs:
           if ($release.isDraft) {
             $uploaded = $false
             for ($attempt=0; !$uploaded -and $attempt -lt 4; $attempt++) {
-              gh release upload $tag $archive 'SHA256SUMS.txt' --clobber
+              gh release upload $tag $archive 'SHA256SUMS.txt' $recovery --clobber
               $uploaded = ($LASTEXITCODE -eq 0)
               if (!$uploaded) { Start-Sleep -Seconds (5 * ($attempt + 1)) }
             }
@@ -334,6 +336,8 @@ jobs:
             $release = Read-Release
             $zipAsset = @($release.assets | Where-Object { $_.name -eq 'TheLastConnection-Windows-Portable.zip' })
             $sumAsset = @($release.assets | Where-Object { $_.name -eq 'SHA256SUMS.txt' })
+            $recoveryAsset = @($release.assets | Where-Object { $_.name -eq 'TheLastConnectionUpdater.exe' })
+            if ($recoveryAsset.Count -ne 1 -or $recoveryAsset[0].size -ne (Get-Item $recovery).Length) { throw 'Missing recovery updater asset' }
             if ($zipAsset.Count -ne 1 -or $zipAsset[0].size -ne (Get-Item $archive).Length -or $sumAsset.Count -ne 1 -or $sumAsset[0].size -ne (Get-Item 'SHA256SUMS.txt').Length) { throw 'Incomplete draft assets' }
             for ($attempt=0; $release.isDraft -and $attempt -lt 4; $attempt++) {
               gh release edit $tag --draft=false --latest
@@ -344,4 +348,5 @@ jobs:
           }
           $release = Read-Release
           if (!$release -or $release.isDraft -or $release.targetCommitish -ne $env:GITHUB_SHA -or @($release.assets | Where-Object { $_.name -eq 'TheLastConnection-Windows-Portable.zip' -and $_.size -gt 1000000 }).Count -ne 1 -or @($release.assets | Where-Object { $_.name -eq 'SHA256SUMS.txt' -and $_.size -gt 0 }).Count -ne 1) { throw 'Release publication verification failed' }
+          if (@($release.assets | Where-Object { $_.name -eq 'TheLastConnectionUpdater.exe' -and $_.size -gt 0 }).Count -ne 1) { throw 'Missing published recovery updater' }
           Write-Host "Verified published release: $tag"
