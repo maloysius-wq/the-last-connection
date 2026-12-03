@@ -201,23 +201,37 @@ def install_staged(base: Path, staging: Path, backup: Path, progress=None, clean
         if target.is_dir() or any(p.is_file() for p in target.parents if p != base and base in p.parents):
             raise UpdateError("Existing file layout conflicts with update: " + str(rel))
     backup.mkdir()
+    journal = backup / "transaction.json"
+    data = {"base": str(base.resolve()), "stage": str(staging.resolve()),
+            "old": [p.as_posix() for p in old], "new": [p.as_posix() for p in incoming],
+            "committed": False}
+    def save_journal():
+        tmp = journal.with_suffix(".tmp")
+        with tmp.open("w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        tmp.replace(journal)
+    save_journal()
     moved_old, moved_new = [], []
     def move(source, target):
         target.parent.mkdir(parents=True, exist_ok=True)
         rename_with_retry(source, target, progress, cleanup=cleanup)
     try:
         for rel in old:
-            move(base / rel, backup / rel)
+            move(base / rel, backup / "files" / rel)
             moved_old.append(rel)
         for rel in incoming:
             move(staging / rel, base / rel)
             moved_new.append(rel)
+        data["committed"] = True
+        save_journal()
     except Exception as exc:
         try:
             for rel in reversed(moved_new):
                 move(base / rel, staging / rel)
             for rel in reversed(moved_old):
-                move(backup / rel, base / rel)
+                move(backup / "files" / rel, base / rel)
         except Exception as rollback:
             raise UpdateError("Update rollback was blocked. Original files are retained in " +
                               str(backup) + ". Do not delete this backup. " + str(rollback)) from exc
@@ -227,12 +241,68 @@ def install_staged(base: Path, staging: Path, backup: Path, progress=None, clean
     shutil.rmtree(backup, ignore_errors=True)
 
 
+def recover_interrupted(base, progress=None, cleanup=None):
+    """Resume rollback only for a journal explicitly bound to this install."""
+    for backup in sorted(base.parent.glob(".TheLastConnection-previous-*")):
+        journal = backup / "transaction.json"
+        if not journal.is_file() or backup.is_symlink():
+            continue
+        try:
+            data = json.loads(journal.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue  # Unknown backup: never delete or guess.
+        if data.get("base") != str(base.resolve()) or data.get("committed") is True:
+            continue
+        stage = Path(data["stage"])
+        suffix = backup.name.removeprefix(".TheLastConnection-previous-")
+        if (stage.parent != base.parent or stage.name != ".TheLastConnection-staging-" + suffix
+                or not stage.is_dir() or stage.is_symlink()):
+            raise UpdateError("Incomplete rollback staging; original backup retained: " + str(backup))
+        def safe_list(key):
+            result = []
+            for item in data[key]:
+                p = PurePosixPath(item)
+                if (p.is_absolute() or not p.parts or ".." in p.parts or ":" in item or "\\" in item
+                        or p.parts[0].casefold() in (*PRESERVE, "updates", "temp")):
+                    raise UpdateError("Unsafe recovery journal; backup retained.")
+                result.append(Path(*p.parts))
+            return result
+        old, new = safe_list("old"), safe_list("new")
+        if progress:
+            progress("Recovering interrupted update before installing...")
+        if cleanup:
+            cleanup()
+        def restore(source, target):
+            # Journal paths may not cross reparse points or escape their roots.
+            for p in (source, target, *source.parents, *target.parents):
+                if p.is_symlink() or getattr(p, "is_junction", lambda: False)():
+                    raise UpdateError("Linked recovery path; backup retained: " + str(p))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            rename_with_retry(source, target, progress, cleanup=cleanup)
+        for rel in reversed(new):
+            if not (stage / rel).exists() and (base / rel).is_file():
+                restore(base / rel, stage / rel)
+        for rel in reversed(old):
+            source = backup / "files" / rel
+            if source.is_file():
+                restore(source, base / rel)
+        # After successful rollback no original files remain in the backup.
+        shutil.rmtree(backup, ignore_errors=True)
+        shutil.rmtree(stage, ignore_errors=True)
+
+
 def run_update(base: Path, tag: str, progress=None, getter=fetch_latest_release,
                downloader=_response_download, reader=_read_hash) -> None:
     if not TAG_RE.fullmatch(tag):
         raise UpdateError("Invalid update tag.")
     base = base.resolve()
-    if not base.is_dir() or not (base / "TheLastConnection.exe").is_file():
+    if not base.is_dir():
+        raise UpdateError("Invalid game installation folder.")
+    def cleanup():
+        stop_install_processes(base, progress)
+        stop_install_wsl(base, progress)
+    recover_interrupted(base, progress, cleanup)
+    if not (base / "TheLastConnection.exe").is_file():
         raise UpdateError("Invalid game installation folder.")
     release = getter()
     if release["tag"] != tag:
@@ -241,12 +311,7 @@ def run_update(base: Path, tag: str, progress=None, getter=fetch_latest_release,
     stage = base.parent / (".TheLastConnection-staging-" + nonce)
     archive = base.parent / (".TheLastConnection-download-" + nonce + ".zip")
     backup = base.parent / (".TheLastConnection-previous-" + nonce)
-    def cleanup():
-        stop_install_processes(base, progress)
-        stop_install_wsl(base, progress)
-    # Legacy backups may contain irreplaceable data. Never delete them; recover
-    # missing private items without overwriting anything in the current install.
-    legacy = base.parent / ".TheLastConnection-previous"
+    # Legacy backups are unbound to an install; leave them intact.
     try:
         downloader(release["download_url"], archive, release["size"], progress)
         if progress:
@@ -259,10 +324,6 @@ def run_update(base: Path, tag: str, progress=None, getter=fetch_latest_release,
         if progress:
             progress("Installing update and protecting your saves...")
         cleanup()
-        if legacy.is_dir():
-            for name in PRESERVE:
-                if not (base / name).exists() and (legacy / name).exists():
-                    rename_with_retry(legacy / name, base / name, progress, cleanup=cleanup)
         install_staged(base, stage, backup, progress, cleanup=cleanup)
     finally:
         if archive.exists():
@@ -270,8 +331,14 @@ def run_update(base: Path, tag: str, progress=None, getter=fetch_latest_release,
                 archive.unlink()
             except OSError:
                 pass
-        if stage.exists():
+        if stage.exists() and not backup.exists():
             shutil.rmtree(stage, ignore_errors=True)
+        elif stage.exists() and (backup / "transaction.json").is_file():
+            try:
+                if json.loads((backup / "transaction.json").read_text(encoding="utf-8")).get("committed") is True:
+                    shutil.rmtree(stage, ignore_errors=True)
+            except (OSError, ValueError):
+                pass
 
 
 def _show_error(message: str) -> None:
