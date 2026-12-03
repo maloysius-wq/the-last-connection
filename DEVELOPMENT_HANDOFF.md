@@ -8,6 +8,11 @@ First-person psychological horror surveillance game. Player communicates with El
 
 ## Current status (read this before historical entries)
 
+### December 3: AVX2 runtime published; local inference probe and in-game selection
+
+- PR #78 published as portable-83133ca76996dffa6e2a626cbd52dce161a93c7b; main validation 47172671499 and Windows packaging 47172671055 SUCCESS; release ZIP SHA256 3a648f20046078e059dad9ca793421da435fef8ff1ed0df003370ce7f843aa4a. New user screenshot reports startup inference probe failed, which occurs after server readiness and voice warmup. Need latest llama-server.log and launcher.log from failed attempt to distinguish transport, schema, semantic or memory failure. Do not waive probe or assume corrected engine inference works.
+- Candidate branch fix/dialogue-model-settings adds periodic active model health metadata, in-game model choice and confirmed save/restart via existing launcher; candidate selection is still committed only after startup succeeds. Probe reports underlying exception cause. Tests cover endpoint consent and allowlist, runtime metadata and probe reason. Verify PR CI and publication; no user hardware validation. Existing installer/process reliability issues remain outstanding.
+
 ### December 3: local Inkwell SIGILL and portable host CPU rebuild
 
 - User completed WSL2/Ubuntu setup, manually installed missing libgomp1 and libnccl2, cleared a leftover llama-server listener on 8877, and downloaded the checksum-verified Inkling model. Local log confirms GTX 1060 CUDA detection (compute 6.1), followed by illegal instruction/core dump before server ready. This does not prove the exact faulting instruction. No model redownload or driver changes indicated.
