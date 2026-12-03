@@ -19,7 +19,7 @@ import time
 from urllib import request
 import zipfile
 import uuid
-from portable.update_cleanup import stop_install_processes, stop_install_wsl, installation_lock
+from portable.update_cleanup import stop_install_processes, stop_install_wsl, installation_lock, locking_processes
 
 from portable.update_service import ASSET_NAME, HASH_NAME, UpdateError, fetch_latest_release, TAG_RE
 
@@ -154,10 +154,12 @@ def rename_with_retry(source: Path, destination: Path, progress=None, *, attempt
             if not retryable:
                 raise
             if attempt + 1 == attempts:
+                holders = locking_processes(source)
+                detail = (" Lock holders: " + ", ".join(holders)) if holders else ""
                 raise UpdateError(
                     "Windows would not release the folder or file: " + str(source) +
                     ". Automatic game-process cleanup and retries were exhausted. "
-                    "An external application or Windows permission may still be blocking it. Original error: " + str(exc)
+                    "An external application or Windows permission may still be blocking it." + detail + " Original error: " + str(exc)
                 ) from exc
             if cleanup and attempt % 5 == 0:
                 cleanup()
@@ -235,6 +237,8 @@ def install_staged(base: Path, staging: Path, backup: Path, progress=None, clean
         except Exception as rollback:
             raise UpdateError("Update rollback was blocked. Original files are retained in " +
                               str(backup) + ". Do not delete this backup. " + str(rollback)) from exc
+        data["committed"] = True  # Rollback completed; no original files remain in backup.
+        save_journal()
         shutil.rmtree(backup, ignore_errors=True)
         raise
     # The live build is complete. An undeletable obsolete backup cannot block the next update.
@@ -287,6 +291,13 @@ def recover_interrupted(base, progress=None, cleanup=None):
             if source.is_file():
                 restore(source, base / rel)
         # After successful rollback no original files remain in the backup.
+        data["committed"] = True
+        tmp = journal.with_suffix(".tmp")
+        with tmp.open("w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        tmp.replace(journal)
         shutil.rmtree(backup, ignore_errors=True)
         shutil.rmtree(stage, ignore_errors=True)
 
