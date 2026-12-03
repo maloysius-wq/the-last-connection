@@ -3,6 +3,9 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import os
+import shutil
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -10,7 +13,8 @@ import zipfile
 
 from portable.update_service import (ASSET_NAME, HASH_NAME, REPOSITORY, UpdateError,
                                     UpdateService, fetch_latest_release, installed_tag)
-from portable.updater import (install_staged, unpack_verified, run_update, _sha256, rename_with_retry)
+from portable.updater import (install_staged, unpack_verified, run_update, _sha256, rename_with_retry, recover_interrupted)
+from portable.update_cleanup import image_belongs_to_install, stop_install_processes
 
 TAG = "portable-" + "1" * 40
 NAME = ASSET_NAME
@@ -139,7 +143,7 @@ class UpdateTests(unittest.TestCase):
         original = Path.rename
         blocked = []
         def flaky(path, dest):
-            if path == self.base and not blocked:
+            if path == self.base / 'TheLastConnection.exe' and not blocked:
                 blocked.append(True)
                 raise PermissionError(13, "Windows is holding the folder")
             return original(path, dest)
@@ -149,6 +153,74 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual((self.base / "config.json").read_text(), "saved configuration")
         self.assertFalse(backup.exists())
         self.assertEqual(json.loads((self.base / "build-info.json").read_text())["tag"], TAG)
+
+    def test_open_install_root_does_not_block_update(self):
+        archive = self.home / "release.zip"
+        zip_release(archive)
+        stage = self.home / "stage"
+        unpack_verified(archive, stage, TAG)
+        original = Path.rename
+        def blocked_root(path, dest):
+            if path == self.base:
+                raise PermissionError("Explorer holds the root")
+            return original(path, dest)
+        with patch.object(Path, "rename", blocked_root):
+            install_staged(self.base, stage, self.home / "backup")
+        self.assertEqual(installed_tag(self.base), TAG)
+
+    def test_owned_image_path_not_name_or_prefix(self):
+        self.assertTrue(image_belongs_to_install(self.base / "runtime/llama-server.exe", self.base))
+        self.assertFalse(image_belongs_to_install(self.home / "other/llama-server.exe", self.base))
+        self.assertFalse(image_belongs_to_install(self.home / "TheLastConnection-other/llama-server.exe", self.base))
+
+    @unittest.skipUnless(os.name == "nt", "Windows process cleanup integration")
+    def test_windows_closes_only_install_owned_executable(self):
+        source = Path(os.environ["SystemRoot"]) / "System32/ping.exe"
+        local = self.base / "ping.exe"
+        shutil.copy2(source, local)
+        owned = subprocess.Popen([str(local), "-t", "127.0.0.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        other = subprocess.Popen([str(source), "-t", "127.0.0.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            stop_install_processes(self.base)
+            owned.wait(timeout=10)
+            self.assertIsNone(other.poll())
+        finally:
+            for proc in (owned, other):
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait(timeout=10)
+
+    def test_failed_swap_rolls_back_previous_files(self):
+        archive = self.home / "release.zip"
+        zip_release(archive)
+        stage = self.home / "stage"
+        unpack_verified(archive, stage, TAG)
+        old = (self.base / "TheLastConnection.exe").read_bytes()
+        original = Path.rename
+        def fail_new(path, dest):
+            if path == stage / "TheLastConnectionGame.exe":
+                raise OSError("test failure")
+            return original(path, dest)
+        with patch.object(Path, "rename", fail_new):
+            with self.assertRaises(OSError):
+                install_staged(self.base, stage, self.home / "backup")
+        self.assertEqual((self.base / "TheLastConnection.exe").read_bytes(), old)
+        self.assertEqual((self.base / "TheLastConnectionGame.exe").read_bytes(), b"MZold")
+
+    def test_interrupted_update_restores_original_before_retry(self):
+        stage = self.home / ".TheLastConnection-staging-test"
+        backup = self.home / ".TheLastConnection-previous-test"
+        stage.mkdir()
+        (backup / "files").mkdir(parents=True)
+        old = self.base / "TheLastConnection.exe"
+        old.rename(backup / "files" / old.name)
+        old.write_bytes(b"MZnew")
+        (backup / "transaction.json").write_text(json.dumps({"base":str(self.base.resolve()),
+            "stage":str(stage.resolve()), "old":[old.name], "new":[old.name], "committed":False}))
+        recover_interrupted(self.base)
+        self.assertEqual(old.read_bytes(), b"MZold")
+        self.assertFalse(backup.exists())
+        self.assertFalse(stage.exists())
 
     def test_persistent_directory_lock_does_not_move_original(self):
         backup = self.home / "backup"
