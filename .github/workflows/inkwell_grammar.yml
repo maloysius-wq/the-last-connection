@@ -70,7 +70,22 @@ jobs:
           git checkout --detach FETCH_HEAD
           git -c user.name=TLC -c user.email=build@example.invalid am ../patches/000[1-8]-*.patch
           git apply ../patches/0009-uncommitted-ggml-cuda.patch
-          cmake -B build-inkwell-dp4a -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=61 -DGGML_CUDA_FA=ON -DGGML_CUDA_GRAPHS=ON
+          # CI hosts are newer than the target Skylake i7-6700. Never emit runner-native ISA.
+          cmake -B build-inkwell-dp4a -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=61 -DGGML_CUDA_FA=ON -DGGML_CUDA_GRAPHS=ON \
+            -DGGML_NATIVE=OFF -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_BMI2=ON -DGGML_FMA=ON -DGGML_F16C=ON \
+            -DGGML_AVX_VNNI=OFF -DGGML_AVX512=OFF -DGGML_AVX512_VBMI=OFF -DGGML_AVX512_VNNI=OFF -DGGML_AVX512_BF16=OFF \
+            -DGGML_AMX_TILE=OFF -DGGML_AMX_INT8=OFF -DGGML_AMX_BF16=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          python3 - <<'PY'
+          import json, re
+          from pathlib import Path
+          commands = json.loads(Path("build-inkwell-dp4a/compile_commands.json").read_text())
+          assert commands, "Missing compile command audit"
+          for entry in commands:
+              command = entry["command"]
+              if re.search(r'(?<![\w-])(?:-march=native|-mavx512[\w-]*|-mavxvnni[\w-]*|-mamx[\w-]*)(?![\w-])', command):
+                  raise SystemExit("Unsupported host ISA flag: " + command)
+          print("Host compile flags audit passed")
+          PY
           cmake --build build-inkwell-dp4a -j 2 --target ggml ggml-base ggml-cuda ggml-cpu
       - name: Compile patched Inkwell (no GPU execution)
         working-directory: inkwell-source
@@ -85,7 +100,7 @@ jobs:
           cp -L third_party/ggml/ggml-src/build-inkwell-dp4a/bin/libggml*.so* ../inkwell-patched/lib/
           cp LICENSE ../inkwell-patched/LICENSE
           cp third_party/ggml/ggml-src/LICENSE ../inkwell-patched/LICENSE-ggml
-          printf '%s\n' 'Experimental TLC goal grammar; Pascal sm_61; no hardware validation.' > ../inkwell-patched/BUILD-NOTES.txt
+          printf '%s\n' 'Experimental TLC goal grammar; Pascal sm_61; portable AVX2 host build; no hardware validation.' > ../inkwell-patched/BUILD-NOTES.txt
       - uses: actions/upload-artifact@v4
         with:
           name: Inkwell-TLC-Grammar-Pascal-EXPERIMENTAL
