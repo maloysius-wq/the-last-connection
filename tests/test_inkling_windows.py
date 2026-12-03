@@ -2,7 +2,7 @@
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import unittest
 from portable import runtime, launcher
 from ai_bridge.inkling_experiment import InklingNeutralBackend
@@ -50,6 +50,40 @@ class InklingWindowsTests(unittest.TestCase):
         result = launcher.warm_inkling(backend)
         self.assertEqual(result["status"], "failed")
         self.assertIn("did not acknowledge", result["cause"])
+
+    def test_probe_records_disconnect_and_process_exit(self):
+        backend = Mock()
+        backend.original.plan_goals.side_effect = OSError("Remote end closed connection without response")
+        proc = Process()
+        proc.returncode = 101
+        log = StringIO()
+        with patch.object(launcher, "gpu_memory_snapshot", return_value=[{"free_mib":512}]):
+            report = launcher.run_inkling_probe(backend, proc, log, "before voice initialization")
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["process_exit_code"], 101)
+        self.assertEqual(report["gpu_before"], [{"free_mib":512}])
+        self.assertIn("Remote end closed connection", log.getvalue())
+        with self.assertRaisesRegex(launcher.PortableSetupError, "before voice initialization"):
+            launcher.require_inkling_probe(report)
+
+    def test_probe_does_not_accept_response_from_exited_engine(self):
+        backend = Mock()
+        backend.original.plan_goals.return_value = {"kind":"conversation", "goals":[], "speech":"Yes."}
+        proc = Process()
+        proc.returncode = 1
+        with patch.object(launcher, "gpu_memory_snapshot", return_value=[]):
+            report = launcher.run_inkling_probe(backend, proc, StringIO(), "with voice initialized")
+        self.assertEqual(report["status"], "failed")
+        with self.assertRaises(launcher.PortableSetupError):
+            launcher.require_inkling_probe(report)
+
+    def test_probe_preserves_success_and_voice_validation(self):
+        backend = Mock()
+        backend.original.plan_goals.return_value = {"kind":"conversation", "goals":[], "speech":"Yes."}
+        with patch.object(launcher, "gpu_memory_snapshot", return_value=[]):
+            report = launcher.run_inkling_probe(backend, Process(), StringIO(), "with voice initialized")
+        self.assertEqual(report["status"], "ready")
+        launcher.require_inkling_probe(report)
 
     def test_does_not_replace_qwen_path(self):
         self.assertEqual(launcher.select_inkling_model(self.base,self.config),self.inkling.resolve())

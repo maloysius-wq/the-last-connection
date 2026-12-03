@@ -6,6 +6,8 @@ unchanged. Do not salvage prose, code fences or partial action proposals.
 """
 import json
 import time
+import subprocess
+from io import BytesIO
 from urllib import request
 from .inkling_experiment import InklingNeutralBackend, InklingTransport, inkling_messages, GOAL_SCHEMA, BackendUnavailable
 
@@ -66,6 +68,64 @@ def parse_proposal(content, finish_reason):
 class NoRedirect(request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         raise ValueError("Local inference may not redirect")
+
+
+# Send only the request body on stdin; the URL is fixed loopback inside the
+# selected distribution. Avoid Windows-to-WSL localhost proxy idle limits.
+# Python is provided by the supported Ubuntu distributions; no pip dependency.
+WSL_HTTP_CLIENT = r'''
+import sys
+import urllib.request
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise ValueError("Local inference may not redirect")
+
+try:
+    payload = sys.stdin.buffer.read(1000001)
+    if len(payload) > 1000000:
+        raise ValueError("Oversized local request")
+    req = urllib.request.Request(
+        "http://127.0.0.1:8877/v1/chat/completions", payload,
+        {"Content-Type": "application/json"}, method="POST")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    with opener.open(req, timeout=float(sys.argv[1])) as response:
+        data = response.read(1000001)
+    if len(data) > 1000000:
+        raise ValueError("Oversized local response")
+    sys.stdout.buffer.write(data)
+except Exception as exc:
+    print(type(exc).__name__ + ": " + str(exc)[:500], file=sys.stderr)
+    sys.exit(1)
+'''
+
+
+class WslInferenceOpener:
+    """Use the Linux loopback socket directly, preserving the strict adapter."""
+    def __init__(self, distro, *, runner=None):
+        if not isinstance(distro, str) or not distro.strip() or distro.startswith("-"):
+            raise ValueError("A selected WSL distribution is required.")
+        self.distro = distro
+        self.runner = runner or subprocess.run
+
+    def __call__(self, req, timeout):
+        if req.full_url != ENDPOINT or req.get_method() != "POST":
+            raise ValueError("WSL inference may only POST to the fixed local endpoint.")
+        if not isinstance(req.data, bytes) or len(req.data) > 1_000_000:
+            raise ValueError("Invalid or oversized local request.")
+        try:
+            result = self.runner(["wsl.exe", "--distribution", self.distro, "--exec",
+                                  "/usr/bin/python3", "-c", WSL_HTTP_CLIENT, str(timeout)],
+                                 input=req.data, capture_output=True, timeout=timeout + 5,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except subprocess.TimeoutExpired as exc:
+            raise TimeoutError("Inkwell did not respond within the inference time budget inside WSL.") from exc
+        if result.returncode != 0:
+            detail = result.stderr.decode("utf-8", errors="replace").strip()[:500]
+            raise OSError("WSL-local Inkwell request failed: " + (detail or str(result.returncode)))
+        if len(result.stdout) > 1_000_000:
+            raise ValueError("Oversized WSL inference response.")
+        return BytesIO(result.stdout)
 
 
 class InkwellTransport(InklingTransport):
@@ -135,7 +195,8 @@ class InkwellNeutralBackend(InklingNeutralBackend):
 
 
 class InkwellGrammarBackend(InkwellNeutralBackend):
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, wsl_distro=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.original = InkwellTransport(endpoint=self.endpoint, model="inkling", native_grammar=True)
+        self.original = InkwellTransport(endpoint=self.endpoint, model="inkling", native_grammar=True,
+            opener=WslInferenceOpener(wsl_distro) if wsl_distro else None)
         self.profile = "inkwell_grammar_experiment"

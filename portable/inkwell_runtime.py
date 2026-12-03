@@ -66,6 +66,7 @@ for dir in /usr/local/cuda/lib64 /usr/local/cuda-12*/lib64 /usr/local/cuda-12*/t
     export LD_LIBRARY_PATH="$dir:$LD_LIBRARY_PATH"
   fi
 done
+test -x /usr/bin/python3 || { echo "Ubuntu python3 is missing; required for local inference transport." >&2; exit 7; }
 test -x "$runtime/inkwell" || { echo 'Runtime is not executable on this mounted drive' >&2; exit 4; }
 ldd "$runtime/inkwell" > /dev/null
 if ldd "$runtime/inkwell" | grep -q 'not found'; then ldd "$runtime/inkwell" >&2; exit 5; fi

@@ -145,7 +145,7 @@ def build_dialogue_backend(config: dict) -> LlamaCppBackend:
     """
     profile = config.get("dialogue_profile")
     if profile == INKLING_PROFILE:
-        return InkwellGrammarBackend() if config.get("inkling_runtime")=="inkwell" else InklingNeutralBackend()
+        return InkwellGrammarBackend(wsl_distro=config.get("inkwell_distro")) if config.get("inkling_runtime")=="inkwell" else InklingNeutralBackend()
     if profile not in ("isolated_scene", "separated_dialogue", "quality_baseline",
                        "nov23_recovery", "nov23_exact", "experimental"):
         # Missing, blank, or unrecognized profile: use the current implementation.
@@ -231,6 +231,38 @@ def gpu_memory_snapshot():
     except (OSError, ValueError, subprocess.TimeoutExpired):
         pass
     return []
+
+
+def run_inkling_probe(backend, process, log, phase, progress=lambda message:None):
+    """Test real structured inference and record resource/process evidence by phase."""
+    before = gpu_memory_snapshot()
+    result = {}
+    def worker():
+        result.update(warm_inkling(backend))
+    thread = threading.Thread(target=worker, daemon=True)
+    started = time.monotonic()
+    thread.start()
+    while thread.is_alive():
+        progress("Verifying Inkling " + phase + " (" + str(int(time.monotonic()-started)) + "s)")
+        thread.join(timeout=0.1)
+    report = result or {"status": "failed", "reason": "Probe worker returned no result"}
+    report.update(phase=phase, gpu_before=before, gpu_after=gpu_memory_snapshot(),
+                  process_exit_code=process.poll())
+    if report["process_exit_code"] is not None:
+        report["status"] = "failed"
+        report.setdefault("reason", "Inference process exited")
+    log.write("\n[The Last Connection] Inkling startup probe: " + json.dumps(report) + "\n")
+    log.flush()
+    return report
+
+
+def require_inkling_probe(report):
+    if report.get("status") != "ready":
+        raise PortableSetupError("Inkling failed its " + str(report.get("phase", "startup")) +
+            " inference probe: " + str(report.get("reason", "Unknown failure"))[:300] +
+            (" (" + str(report["cause"])[:300] + ")" if report.get("cause") else "") +
+            ("; process exit code " + str(report["process_exit_code"]) if report.get("process_exit_code") is not None else "") +
+            ". See logs/llama-server.log. The previous configuration is preserved.")
 
 
 def read_voice_settings(path: Path) -> dict:
@@ -565,21 +597,20 @@ def main(*, force_previous=False, requested_model=None):
         model_log.flush()
         if server_proc.poll() is not None:
             raise PortableSetupError("Dialogue server exited during startup. See logs/llama-server.log.")
+        if inkwell:
+            # Establish dialogue-only health before allocating Nano GPU memory.
+            # If the engine is already broken, do not spend minutes warming voice.
+            dialogue_warmup = run_inkling_probe(backend, server_proc, model_log,
+                                               "before voice initialization", loading_notice)
+            require_inkling_probe(dialogue_warmup)
         voice_settings = read_voice_settings(saves / "tlc_save.cfg")
         voice_report = run_startup_voice(voice_service, voice_settings, loading_notice, splash)
         voice_service.startup_report = voice_report
         if voice_report["status"] == "cancelled":
             return 1
         if inkling:
-            warm_result = {}
-            worker = threading.Thread(target=lambda: warm_result.update(warm_inkling(backend)), daemon=True)
-            worker.start()
-            started = time.monotonic()
-            while worker.is_alive():
-                loading_notice("Verifying Inkling with voice resident (" + str(int(time.monotonic()-started)) + "s)")
-                worker.join(timeout=0.1)
-            dialogue_warmup = warm_result or {"status": "failed"}
-            model_log.write("\n[The Last Connection] Inkling combined startup probe: " + json.dumps(dialogue_warmup) + "\n")
+            dialogue_warmup = run_inkling_probe(backend, server_proc, model_log,
+                                               "with voice initialized", loading_notice)
         model_log.write("\n[The Last Connection] Voice startup: " + json.dumps(voice_report) + "\n")
         model_log.flush()
         def restart_model(cancelled):
@@ -603,11 +634,8 @@ def main(*, force_previous=False, requested_model=None):
         if server_proc.poll() is not None:
             raise PortableSetupError("Dialogue server exited during voice initialization. See logs/llama-server.log.")
         # Only persist the selection after successful local initialization.
-        if inkling and dialogue_warmup.get("status") != "ready":
-            raise PortableSetupError("Inkling did not pass its startup inference probe: " +
-                str(dialogue_warmup.get("reason", "Unknown failure"))[:300] +
-                (" (" + str(dialogue_warmup["cause"])[:300] + ")" if dialogue_warmup.get("cause") else "") +
-                ". The previous configuration is preserved.")
+        if inkling:
+            require_inkling_probe(dialogue_warmup)
         if config != saved_config:
             write_config_atomic(config_path, config)
         loading_notice("Opening the game...")

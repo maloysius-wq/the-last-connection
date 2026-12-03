@@ -1,8 +1,11 @@
 """Strict adapter tests: no implicit execution or JSON repair."""
 import json
 import unittest
+import subprocess
+from types import SimpleNamespace
+from unittest.mock import Mock
 from io import BytesIO
-from ai_bridge.inkwell_experiment import InkwellTransport, parse_proposal, ENDPOINT, BackendUnavailable
+from ai_bridge.inkwell_experiment import InkwellTransport, WslInferenceOpener, parse_proposal, ENDPOINT, BackendUnavailable
 from portable.inkwell_probe import build_wsl_command, validate_cap, summarize_regression, summarize_samples
 
 GOOD={"kind":"conversation","speech":"Yes, I hear you.","emotion":"cautious","goals":[]}
@@ -97,6 +100,34 @@ class InkwellTests(unittest.TestCase):
     def test_native_mode_accepts_acknowledged_valid_json(self):
         body={"tlc_goal_grammar":True,"choices":[{"message":{"content":json.dumps(GOOD)},"finish_reason":"stop"}]}
         self.assertEqual(InkwellTransport(opener=lambda *a,**k:Response(json.dumps(body).encode()),native_grammar=True).plan_goals([{"role":"system","content":"Eli"}]),GOOD)
+
+    def test_wsl_direct_transport_preserves_native_grammar_and_request_privacy(self):
+        body={"tlc_goal_grammar":True,"choices":[{"message":{"content":json.dumps(GOOD)},"finish_reason":"stop"}]}
+        runner=Mock(return_value=SimpleNamespace(returncode=0,stdout=json.dumps(body).encode(),stderr=b""))
+        opener=WslInferenceOpener("Ubuntu-22.04", runner=runner)
+        transport=InkwellTransport(opener=opener,native_grammar=True)
+        self.assertEqual(transport.plan_goals([{"role":"system","content":"Eli"},{"role":"user","content":"private test"}]),GOOD)
+        args,kwargs=runner.call_args
+        self.assertEqual(args[0][:5],["wsl.exe","--distribution","Ubuntu-22.04","--exec","/usr/bin/python3"])
+        self.assertNotIn("private test", " ".join(args[0]))
+        self.assertTrue(json.loads(kwargs["input"])["tlc_goal_grammar"])
+        self.assertIn("private test",kwargs["input"].decode())
+        self.assertGreater(kwargs["timeout"],300)
+
+    def test_wsl_direct_transport_reports_timeout_and_does_not_retry(self):
+        runner=Mock(side_effect=subprocess.TimeoutExpired("wsl.exe",420))
+        transport=InkwellTransport(opener=WslInferenceOpener("Ubuntu", runner=runner),native_grammar=True)
+        with self.assertRaises(BackendUnavailable) as caught:
+            transport.plan_goals([{"role":"system","content":"Eli"},{"role":"user","content":"Hi"}])
+        self.assertIn("inside WSL",str(caught.exception.__cause__))
+        runner.assert_called_once()
+
+    def test_wsl_direct_transport_rejects_unacknowledged_grammar(self):
+        body={"choices":[{"message":{"content":json.dumps(GOOD)},"finish_reason":"stop"}]}
+        runner=Mock(return_value=SimpleNamespace(returncode=0,stdout=json.dumps(body).encode(),stderr=b""))
+        transport=InkwellTransport(opener=WslInferenceOpener("Ubuntu",runner=runner),native_grammar=True)
+        with self.assertRaises(BackendUnavailable):
+            transport.plan_goals([{"role":"system","content":"Eli"},{"role":"user","content":"Hi"}])
 
     def test_probe_rejects_missing_or_failed_regression(self):
         rows=[{"case":str(i),"exact_plan":True,"usable":True,"elapsed_ms":i*1000} for i in range(7)]
