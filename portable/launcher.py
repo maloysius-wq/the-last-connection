@@ -144,7 +144,7 @@ def build_dialogue_backend(config: dict) -> LlamaCppBackend:
     """
     profile = config.get("dialogue_profile")
     if profile == INKLING_PROFILE:
-        return InkwellGrammarBackend() if config.get("inkling_runtime")=="inkwell" else InklingNeutralBackend()
+        return InkwellGrammarBackend(wsl_distro=config.get("inkwell_distro")) if config.get("inkling_runtime")=="inkwell" else InklingNeutralBackend()
     if profile not in ("isolated_scene", "separated_dialogue", "quality_baseline",
                        "nov23_recovery", "nov23_exact", "experimental"):
         # Missing, blank, or unrecognized profile: use the current implementation.
