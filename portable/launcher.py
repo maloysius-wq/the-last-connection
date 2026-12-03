@@ -212,7 +212,8 @@ def warm_inkling(backend) -> dict:
             raise ValueError("Invalid dialogue startup probe")
         state = {"status": "ready"}
     except Exception as exc:
-        state = {"status": "failed", "reason": str(exc)}
+        state = {"status": "failed", "reason": str(exc),
+                 "cause": str(exc.__cause__)[:300] if exc.__cause__ else ""}
     state["seconds"] = round(time.monotonic() - started, 3)
     return state
 
@@ -441,7 +442,7 @@ def start_update_helper(base: Path, tag: str) -> None:
 
 
 
-def main(*, force_previous=False) -> int:
+def main(*, force_previous=False, requested_model=None):
     base = app_directory()
     saves = base / "user_data"
     logs = base / "logs"
@@ -459,7 +460,8 @@ def main(*, force_previous=False) -> int:
     if force_previous:
         config = restore_previous_profile(config)
     elif sys.platform == "win32":
-        config = choose_upgrade(base, config, force="--choose-dialogue" in sys.argv)
+        config = choose_upgrade(base, config, force=requested_model is not None or "--choose-dialogue" in sys.argv,
+                                choose=(lambda _active: requested_model) if requested_model is not None else None)
     inkling = config.get("dialogue_profile") == INKLING_PROFILE
     inkwell = inkling and config.get("inkling_runtime") == "inkwell"
     if not inkwell:
@@ -492,6 +494,16 @@ def main(*, force_previous=False) -> int:
     splash = None
     game_exit_code = 0
     game_started = False
+    requested_dialogue = []
+    dialogue_lock = threading.Lock()
+    def queue_dialogue(selection):
+        with dialogue_lock:
+            if requested_dialogue:
+                raise ValueError("A dialogue restart is already requested.")
+            if pending_update.exists():
+                raise ValueError("An update is already requested.")
+            requested_dialogue.append(selection)
+        return {"ok": True}
     pending_update = base / "updates" / "request.json"
     # Do not act on stale requests from a prior interrupted session.
     if pending_update.exists():
@@ -590,7 +602,10 @@ def main(*, force_previous=False) -> int:
             raise PortableSetupError("Dialogue server exited during voice initialization. See logs/llama-server.log.")
         # Only persist the selection after successful local initialization.
         if inkling and dialogue_warmup.get("status") != "ready":
-            raise PortableSetupError("Inkling did not pass its startup inference probe. The previous configuration is preserved.")
+            raise PortableSetupError("Inkling did not pass its startup inference probe: " +
+                str(dialogue_warmup.get("reason", "Unknown failure"))[:300] +
+                (" (" + str(dialogue_warmup["cause"])[:300] + ")" if dialogue_warmup.get("cause") else "") +
+                ". The previous configuration is preserved.")
         if config != saved_config:
             write_config_atomic(config_path, config)
         loading_notice("Opening the game...")
@@ -599,7 +614,7 @@ def main(*, force_previous=False) -> int:
             splash = None
         handler = create_handler(agent, "inkwell" if inkwell else "llama.cpp", updater=UpdateService(base),
                                  voice=voice_service, runtime_status=supervisor.status,
-                                 log_directory=logs, log_offsets=log_offsets)
+                                 log_directory=logs, log_offsets=log_offsets, dialogue_request=queue_dialogue)
         def start_bridge():
             instance = ThreadingHTTPServer(("127.0.0.1", 8765), handler)
             thread = threading.Thread(target=instance.serve_forever, daemon=True,
@@ -665,6 +680,8 @@ def main(*, force_previous=False) -> int:
             notify("Couldn't start the updater; your game is unchanged:\n\n" + str(exc),
                    error=True)
             return 1
+    if requested_dialogue and game_exit_code == 0:
+        return requested_dialogue[0]
     return game_exit_code
 
 
@@ -688,13 +705,19 @@ def run_logged():
         code = 1
         try:
             logging.info("Launcher started (pid=%s)", os.getpid())
-            try:
-                code = main()
-            except ExperimentalStartupError as exc:
-                logging.exception("Experimental dialogue failed before game startup")
-                notify("The experimental dialogue runtime could not initialize:\n\n"+str(exc)+
-                       "\n\nStarting the previous dialogue model instead. Your Inkling download and saves are preserved.",error=True)
-                code = main(force_previous=True)
+            requested_model = None
+            while True:
+                try:
+                    code = main(requested_model=requested_model)
+                except ExperimentalStartupError as exc:
+                    logging.exception("Experimental dialogue failed before game startup")
+                    notify("The experimental dialogue runtime could not initialize:\n\n"+str(exc)+
+                           "\n\nStarting the previous dialogue model instead. Your Inkling download and saves are preserved.",error=True)
+                    code = main(force_previous=True)
+                if not isinstance(code, str):
+                    break
+                requested_model, code = code, 1
+                logging.info("Restarting for explicitly selected dialogue model: %s", requested_model)
         except Exception as exc:
             logging.exception("Launcher failed")
             notify(f"Local game runtime failed:\n\n{exc}\n\nSee logs/launcher.log.\nUse the Choose Dialogue Model shortcut to restore the previous model.", error=True)
