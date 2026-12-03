@@ -8,6 +8,10 @@ First-person psychological horror surveillance game. Player communicates with El
 
 ## Current status (read this before historical entries)
 
+### December 3: keep Ubuntu setup alive until ready
+
+- User explicitly requests waiting for Ubuntu instead of the repeated Finish Ubuntu setup popup and forced restart. PR #80 now uses a cancellable indeterminate progress dialog, polls WSL registration after approved installation and shell readiness thereafter, retries individual probes (30s each) indefinitely until success or cancellation, opens an interactive Ubuntu terminal once after repeated failures, and continues GPU/CUDA/model preparation in the same launcher invocation. Actual Windows-required reboot remains unavoidable. No distro restart, reinstallation, credential automation or model re-download is triggered by readiness timeouts. Tests simulate delayed registration, cold start, first run and cancellation; actual WSL interaction remains hardware-dependent.
+
 ### December 3: resilient updater and recovery helper
 
 - PR #79 published as portable-db7b31f1479512ab4fbe7934a614077b32312a1b, main validation 47201830192 and Windows publication 47201830111 SUCCESS. Local GGUF inference result after serial-prefill change not yet supplied.
