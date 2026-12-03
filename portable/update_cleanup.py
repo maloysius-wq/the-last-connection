@@ -86,6 +86,50 @@ def stop_install_processes(base, progress=None):
     return stopped
 
 
+def locking_processes(path):
+    """Best-effort Windows Restart Manager diagnostics, never shut apps down."""
+    if os.name != "nt" or not Path(path).is_file():
+        return []
+    from ctypes import wintypes as w
+    class Unique(ctypes.Structure):
+        _fields_ = [("pid", w.DWORD), ("started", w.FILETIME)]
+    class Info(ctypes.Structure):
+        _fields_ = [("process", Unique), ("name", w.WCHAR * 256),
+                    ("service", w.WCHAR * 64), ("kind", ctypes.c_int),
+                    ("status", w.ULONG), ("session", w.DWORD), ("restartable", w.BOOL)]
+    try:
+        rm = ctypes.WinDLL("rstrtmgr")
+        rm.RmStartSession.argtypes = (ctypes.POINTER(w.DWORD), w.DWORD, w.LPWSTR)
+        rm.RmRegisterResources.argtypes = (w.DWORD, w.UINT, ctypes.POINTER(w.LPCWSTR),
+                                           w.UINT, ctypes.POINTER(Unique), w.UINT, ctypes.POINTER(w.LPCWSTR))
+        rm.RmGetList.argtypes = (w.DWORD, ctypes.POINTER(w.UINT), ctypes.POINTER(w.UINT),
+                                ctypes.POINTER(Info), ctypes.POINTER(w.DWORD))
+        rm.RmEndSession.argtypes = (w.DWORD,)
+        session = w.DWORD()
+        key = ctypes.create_unicode_buffer(33)
+        if rm.RmStartSession(ctypes.byref(session), 0, key):
+            return []
+        try:
+            files = (w.LPCWSTR * 1)(str(Path(path).resolve()))
+            if rm.RmRegisterResources(session, 1, files, 0, None, 0, None):
+                return []
+            needed, count, reasons = w.UINT(), w.UINT(), w.DWORD()
+            code = rm.RmGetList(session, ctypes.byref(needed), ctypes.byref(count), None, ctypes.byref(reasons))
+            for _ in range(3):
+                if code != 234 or not 0 < needed.value <= 4096:
+                    break
+                count = w.UINT(needed.value)
+                rows = (Info * count.value)()
+                code = rm.RmGetList(session, ctypes.byref(needed), ctypes.byref(count), rows, ctypes.byref(reasons))
+                if code == 0:
+                    return [f"{row.name or 'Unknown process'} (PID {row.process.pid})" for row in rows[:count.value]]
+            return []
+        finally:
+            rm.RmEndSession(session)
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
 WSL_STOP = r'''
 set -eu
 target="$(readlink -f -- "$1")"
