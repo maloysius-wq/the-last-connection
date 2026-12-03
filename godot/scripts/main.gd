@@ -68,6 +68,8 @@ var dialogue_choice: OptionButton
 var dialogue_label: Label
 var dialogue_button: Button
 var dialogue_http: HTTPRequest
+var active_dialogue_index := 0
+var dialogue_status_pending := false
 var exit_dialog: ConfirmationDialog
 var exit_authorized := false
 var export_http: HTTPRequest
@@ -163,6 +165,11 @@ func _ready() -> void:
     add_child(dialogue_http)
     dialogue_http.request_completed.connect(_on_dialogue_status)
     _refresh_dialogue_status()
+    var dialogue_timer := Timer.new()
+    dialogue_timer.wait_time = 5.0
+    dialogue_timer.timeout.connect(_refresh_dialogue_status)
+    add_child(dialogue_timer)
+    dialogue_timer.start()
     # Leaving the live camera is irreversible. Only a physical exit that
     # would ACTUALLY succeed prompts for confirmation; inspecting or testing
     # a locked door remains ordinary frictionless play.
@@ -687,11 +694,15 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func _refresh_dialogue_status() -> void:
-    if dialogue_http.request(BRIDGE_URL + "/api/health") != OK:
+    if dialogue_status_pending:
+        return
+    dialogue_status_pending = dialogue_http.request(BRIDGE_URL + "/api/health") == OK
+    if not dialogue_status_pending:
         dialogue_label.text = "DIALOGUE: status unavailable"
 
 
 func _on_dialogue_status(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+    dialogue_status_pending = false
     var reply: Variant = JSON.parse_string(body.get_string_from_utf8())
     if result != HTTPRequest.RESULT_SUCCESS or code != 200 or typeof(reply) != TYPE_DICTIONARY:
         dialogue_label.text = "DIALOGUE: status unavailable"
@@ -704,12 +715,14 @@ func _on_dialogue_status(result: int, code: int, _headers: PackedStringArray, bo
     var is_inkling := filename.to_lower().begins_with("inkling")
     var is_inkwell := bool(runtime.get("inkwell_experimental", false))
     dialogue_label.text = "DIALOGUE: " + ("Inkling / Inkwell CUDA" if is_inkwell else ("Inkling / " + str(runtime.get("acceleration", "")) if is_inkling else filename.get_basename() + " / " + str(runtime.get("acceleration", "")))) + " (" + str(runtime.get("state", "unknown")) + ")"
-    dialogue_choice.select(2 if is_inkwell else (1 if is_inkling else 0))
+    dialogue_label.tooltip_text = filename
+    active_dialogue_index = 2 if is_inkwell else (1 if is_inkling else 0)
 
 
 func _open_dialogue_settings() -> void:
     if not update_stage.is_empty():
         return
+    dialogue_choice.select(active_dialogue_index)
     dialogue_dialog.popup_centered(Vector2i(540, 260))
 
 
