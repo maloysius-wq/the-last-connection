@@ -25,7 +25,7 @@ LOG = logging.getLogger("tlc.bridge")
 
 def create_handler(agent: Agent, mode: str, updater=None,
                    voice: LocalVoiceService | None = None, runtime_status=None,
-                   log_directory=None, log_offsets=None):
+                   log_directory=None, log_offsets=None, dialogue_request=None):
     prefetch = VoicePrefetch(voice)
     class Handler(BaseHTTPRequestHandler):
         def _send_bytes(self, code, body, content_type, headers=()):
@@ -86,7 +86,7 @@ def create_handler(agent: Agent, mode: str, updater=None,
                 local = runtime_status() if runtime_status else {"state": "ready"}
                 return self._send(200, {"ok": True, "backend": mode,
                     "dialogue_runtime": local,
-                    "model": MODEL if mode == "ollama" else "tlc-eli" if mode == "llama.cpp" else "mock",
+                    "model": local.get("model_filename", MODEL if mode == "ollama" else "tlc-eli" if mode == "llama.cpp" else "mock"),
                     "voice_ready": bool(ready.get("stt_ready") and ready.get("tts_ready"))})
             return self._send(404, {"error": "Not found"})
 
@@ -162,6 +162,22 @@ def create_handler(agent: Agent, mode: str, updater=None,
                     LOG.exception("Voice request failed")
                     # Do not spill paths or microphone buffers through HTTP.
                     return self._send(503, {"error": "Local voice processing failed. Text mode is available."})
+            if self.path == "/api/dialogue/select":
+                if dialogue_request is None:
+                    return self._send(404, {"error": "Dialogue selection requires the portable launcher."})
+                if (self.headers.get("X-TLC-Dialogue") != "1" or
+                        self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json"):
+                    return self._send(403, {"error": "Dialogue selection must originate from the game."})
+                try:
+                    data = self._read_voice_json(2048)
+                    if data.get("confirm") is not True:
+                        return self._send(403, {"error": "Dialogue selection requires explicit confirmation."})
+                    selection = data.get("selection")
+                    if selection not in ("previous", "inkling", "inkwell"):
+                        raise InvalidRequest("Unknown dialogue model selection.")
+                    return self._send(200, dialogue_request(selection))
+                except (ValueError, TypeError, InvalidRequest) as exc:
+                    return self._send(400, {"error": str(exc)[:220]})
             if self.path == "/api/update/request":
                 if updater is None:
                     return self._send(404, {"error": "Updater is only available in the portable game."})
