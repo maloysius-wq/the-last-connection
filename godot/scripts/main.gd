@@ -63,6 +63,11 @@ var http: HTTPRequest
 var update_http: HTTPRequest
 var update_button: Button
 var update_dialog: ConfirmationDialog
+var dialogue_dialog: ConfirmationDialog
+var dialogue_choice: OptionButton
+var dialogue_label: Label
+var dialogue_button: Button
+var dialogue_http: HTTPRequest
 var exit_dialog: ConfirmationDialog
 var exit_authorized := false
 var export_http: HTTPRequest
@@ -153,6 +158,11 @@ func _ready() -> void:
     update_dialog.confirmed.connect(_install_update)
     update_dialog.canceled.connect(_on_update_dialog_dismissed)
     add_child(update_dialog)
+    dialogue_http = HTTPRequest.new()
+    dialogue_http.timeout = 10.0
+    add_child(dialogue_http)
+    dialogue_http.request_completed.connect(_on_dialogue_status)
+    _refresh_dialogue_status()
     # Leaving the live camera is irreversible. Only a physical exit that
     # would ACTUALLY succeed prompts for confirmation; inspecting or testing
     # a locked door remains ordinary frictionless play.
@@ -302,6 +312,29 @@ func _build_ui() -> void:
     voice_warmup_label.hide()
     right.add_child(voice_warmup_label)
     _build_voice_studio()
+    dialogue_label = Label.new()
+    dialogue_label.text = "DIALOGUE: checking local runtime..."
+    dialogue_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    right.add_child(dialogue_label)
+    dialogue_button = Button.new()
+    dialogue_button.text = "DIALOGUE MODEL SETTINGS"
+    dialogue_button.focus_mode = Control.FOCUS_NONE
+    dialogue_button.pressed.connect(_open_dialogue_settings)
+    right.add_child(dialogue_button)
+    dialogue_dialog = ConfirmationDialog.new()
+    dialogue_dialog.title = "Dialogue model settings"
+    dialogue_dialog.dialog_text = "Select a dialogue model. Switching saves your session, closes the current AI runtime and restarts the game. Inkling may require a one-time download or WSL setup. A failed probe restores the previous model."
+    dialogue_dialog.ok_button_text = "SAVE & RESTART"
+    var choices := VBoxContainer.new()
+    dialogue_choice = OptionButton.new()
+    dialogue_choice.add_item("Previous model (Qwen)")
+    dialogue_choice.add_item("Inkling / Windows Vulkan")
+    dialogue_choice.add_item("Inkling / Inkwell CUDA (experimental)")
+    choices.add_child(dialogue_choice)
+    dialogue_dialog.add_child(choices)
+    dialogue_dialog.confirmed.connect(_request_dialogue_change)
+    dialogue_dialog.canceled.connect(_restore_input_focus)
+    add_child(dialogue_dialog)
     update_button = Button.new()
     update_button.text = "CHECK FOR UPDATES"
     update_button.focus_mode = Control.FOCUS_NONE
@@ -334,7 +367,7 @@ func _send_pressed() -> void:
 
 func _submit(message: String) -> void:
     var trimmed := message.strip_edges()
-    if trimmed.is_empty() or request_stage != "idle" or world.busy or transcribing:
+    if trimmed.is_empty() or request_stage != "idle" or world.busy or transcribing or not update_stage.is_empty():
         return
     if trimmed.length() > 600:
         _message("SYSTEM", "Message is too long (maximum 600 characters).")
@@ -619,7 +652,8 @@ func _restore_input_focus() -> void:
     # Never steal focus from a modal. In particular, don't bring back the
     # focus_exited callback that interrupted CHECK FOR UPDATES mouse clicks.
     if (is_instance_valid(update_dialog) and update_dialog.visible
-            or is_instance_valid(exit_dialog) and exit_dialog.visible):
+            or is_instance_valid(exit_dialog) and exit_dialog.visible
+            or is_instance_valid(dialogue_dialog) and dialogue_dialog.visible):
         return
     input.grab_focus()
     input.caret_column = input.text.length()
@@ -639,7 +673,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
         return
     if not is_instance_valid(input) or not input.is_inside_tree() or input.has_focus():
         return
-    if is_instance_valid(update_dialog) and update_dialog.visible:
+    if (is_instance_valid(update_dialog) and update_dialog.visible
+            or is_instance_valid(dialogue_dialog) and dialogue_dialog.visible):
         return
     if event is InputEventKey:
         var key: InputEventKey = event
@@ -649,6 +684,49 @@ func _unhandled_key_input(event: InputEvent) -> void:
             input.grab_focus()
             input.insert_text_at_caret(char(key.unicode))
             get_viewport().set_input_as_handled()
+
+
+func _refresh_dialogue_status() -> void:
+    if dialogue_http.request(BRIDGE_URL + "/api/health") != OK:
+        dialogue_label.text = "DIALOGUE: status unavailable"
+
+
+func _on_dialogue_status(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+    var reply: Variant = JSON.parse_string(body.get_string_from_utf8())
+    if result != HTTPRequest.RESULT_SUCCESS or code != 200 or typeof(reply) != TYPE_DICTIONARY:
+        dialogue_label.text = "DIALOGUE: status unavailable"
+        return
+    var runtime: Dictionary = reply.get("dialogue_runtime", {})
+    var filename := str(runtime.get("model_filename", ""))
+    if filename.is_empty():
+        dialogue_label.text = "DIALOGUE: model not reported"
+        return
+    var is_inkling := filename.to_lower().begins_with("inkling")
+    var is_inkwell := bool(runtime.get("inkwell_experimental", false))
+    dialogue_label.text = "DIALOGUE: " + ("Inkling / Inkwell CUDA" if is_inkwell else ("Inkling / " + str(runtime.get("acceleration", "")) if is_inkling else filename.get_basename() + " / " + str(runtime.get("acceleration", "")))) + " (" + str(runtime.get("state", "unknown")) + ")"
+    dialogue_choice.select(2 if is_inkwell else (1 if is_inkling else 0))
+
+
+func _open_dialogue_settings() -> void:
+    if not update_stage.is_empty():
+        return
+    dialogue_dialog.popup_centered(Vector2i(540, 260))
+
+
+func _request_dialogue_change() -> void:
+    if request_stage != "idle" or world.busy or transcribing or microphone_recording or not update_stage.is_empty() or export_busy:
+        _message("SYSTEM", "Finish the current interaction before switching dialogue models.")
+        return
+    var selections := ["previous", "inkling", "inkwell"]
+    update_stage = "dialogue"
+    update_button.disabled = true
+    dialogue_button.disabled = true
+    var payload := JSON.stringify({"selection": selections[dialogue_choice.selected], "confirm": true})
+    var headers := PackedStringArray(["Content-Type: application/json", "X-TLC-Dialogue: 1"])
+    var result := update_http.request(BRIDGE_URL + "/api/dialogue/select", headers, HTTPClient.METHOD_POST, payload)
+    if result != OK:
+        _message("SYSTEM", "Couldn't request the dialogue change.")
+        _update_idle()
 
 
 func _check_for_updates() -> void:
@@ -694,8 +772,8 @@ func _on_update_response(result: int, response_code: int, _headers: PackedString
         var detail := str(reply.get("error", "") if typeof(reply) == TYPE_DICTIONARY else "")
         if detail.is_empty():
             detail = "Couldn't contact the local updater. Check your internet connection."
-        _message("SYSTEM", "Update check failed: " + detail.left(250))
-        status.text = "GitHub check failed. See the SYSTEM message."
+        _message("SYSTEM", ("Dialogue selection failed: " if update_stage == "dialogue" else "Update check failed: ") + detail.left(250))
+        status.text = "Request failed. See the SYSTEM message."
         _update_idle()
         return
     if update_stage == "check":
@@ -716,6 +794,13 @@ func _on_update_response(result: int, response_code: int, _headers: PackedString
         status.text = "New update available"
         _update_idle()
         update_dialog.popup_centered()
+    elif update_stage == "dialogue":
+        if bool(reply.get("ok", false)):
+            _save()
+            get_tree().quit()
+        else:
+            _message("SYSTEM", "Dialogue selection was not accepted.")
+            _update_idle()
     elif update_stage == "install":
         if bool(reply.get("ok", false)):
             _message("SYSTEM", "Closing the game to install the verified update...")
@@ -730,6 +815,7 @@ func _on_update_response(result: int, response_code: int, _headers: PackedString
 func _update_idle() -> void:
     update_stage = ""
     update_button.disabled = false
+    dialogue_button.disabled = false
     update_button.text = "CHECK FOR UPDATES"
     call_deferred("_restore_input_focus")
 
@@ -1011,7 +1097,7 @@ func _finish_voice_warmup(result: int, response_code: int, body: PackedByteArray
 func _can_record_microphone() -> bool:
     return (stt_ready and not text_only and not microphone_recording and not transcribing
             and request_stage == "idle" and not world.busy and update_stage.is_empty()
-            and not update_dialog.visible)
+            and not update_dialog.visible and not dialogue_dialog.visible)
 
 func _start_microphone_recording() -> void:
     if not _can_record_microphone():
