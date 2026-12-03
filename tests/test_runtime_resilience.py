@@ -51,6 +51,15 @@ class RuntimeResilience(unittest.TestCase):
         supervisor.close()
         self.assertEqual(replacement.poll(), 1)
 
+    def test_status_reports_initialized_model_not_requested_selection(self):
+        supervisor = ModelSupervisor(Process(), "inkwell-cuda-wsl", Mock(), self.path,
+            {"model_filename":"Inkling.gguf", "inkwell_experimental":True, "dialogue_profile":"inkwell_grammar_experiment"})
+        status = supervisor.status()
+        self.assertEqual(status["model_filename"], "Inkling.gguf")
+        self.assertTrue(status["inkwell_experimental"])
+        self.assertTrue(status["gpu_active"])
+        self.assertEqual(status["state"], "ready")
+
     def test_repeated_recovery_is_bounded_and_game_stays_open(self):
         start = Mock(side_effect=OSError("cannot start"))
         supervisor = ModelSupervisor(Process(1), "vulkan", start, self.path, {})

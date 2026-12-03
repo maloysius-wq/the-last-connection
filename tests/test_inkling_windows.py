@@ -2,6 +2,7 @@
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import Mock
 import unittest
 from portable import runtime, launcher
 from ai_bridge.inkling_experiment import InklingNeutralBackend
@@ -36,6 +37,19 @@ class InklingWindowsTests(unittest.TestCase):
         old=launcher.build_dialogue_backend({})
         self.assertIs(type(old),NeutralSceneBackend)
         self.assertIs(launcher.dialogue_agent_type(old),NeutralSceneCandidate)
+
+    def test_warmup_reports_underlying_transport_failure_without_waiving_probe(self):
+        backend = Mock()
+        try:
+            try:
+                raise ValueError("Server did not acknowledge native TLC grammar")
+            except ValueError as exc:
+                raise RuntimeError("Inkwell response rejected") from exc
+        except RuntimeError as exc:
+            backend.original.plan_goals.side_effect = exc
+        result = launcher.warm_inkling(backend)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("did not acknowledge", result["cause"])
 
     def test_does_not_replace_qwen_path(self):
         self.assertEqual(launcher.select_inkling_model(self.base,self.config),self.inkling.resolve())

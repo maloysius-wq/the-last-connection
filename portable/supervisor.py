@@ -61,7 +61,8 @@ class ModelSupervisor:
             if state == "ready" and self.process.poll() is not None:
                 state = "restarting"
             return {"state": state, "restarts": self.state["restarts"],
-                    "acceleration": self.state["acceleration"]}
+                    "acceleration": self.state["acceleration"],
+                    **{key: self.state[key] for key in ("model_filename", "dialogue_profile", "dialogue_runtime", "inkwell_experimental", "gpu_active") if key in self.state}}
 
     def tick(self, game):
         if game.poll() is not None:
