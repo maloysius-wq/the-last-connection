@@ -13,6 +13,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -168,6 +169,15 @@ def rename_with_retry(source: Path, destination: Path, progress=None, *, attempt
             time.sleep(1)
 
 
+def linked_path(path):
+    try:
+        info = path.lstat()
+        return path.is_symlink() or bool(getattr(info, "st_file_attributes", 0) &
+            getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+    except FileNotFoundError:
+        return False
+
+
 def install_staged(base: Path, staging: Path, backup: Path, progress=None, cleanup=None) -> None:
     """Replace release-managed files, never rename the install root or private data.
 
@@ -179,10 +189,8 @@ def install_staged(base: Path, staging: Path, backup: Path, progress=None, clean
     for name in REQUIRED[:2]:
         if not (base / name).is_file():
             raise UpdateError("This isn't a valid The Last Connection installation.")
-    def is_link(path):
-        return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
     def files_at(path):
-        if is_link(path):
+        if linked_path(path):
             raise UpdateError("Refusing to traverse a linked update path: " + str(path))
         if path.is_dir():
             for child in path.iterdir():
@@ -249,7 +257,7 @@ def recover_interrupted(base, progress=None, cleanup=None):
     """Resume rollback only for a journal explicitly bound to this install."""
     for backup in sorted(base.parent.glob(".TheLastConnection-previous-*")):
         journal = backup / "transaction.json"
-        if not journal.is_file() or backup.is_symlink():
+        if not journal.is_file() or linked_path(backup):
             continue
         try:
             data = json.loads(journal.read_text(encoding="utf-8"))
@@ -260,7 +268,7 @@ def recover_interrupted(base, progress=None, cleanup=None):
         stage = Path(data["stage"])
         suffix = backup.name.removeprefix(".TheLastConnection-previous-")
         if (stage.parent != base.parent or stage.name != ".TheLastConnection-staging-" + suffix
-                or not stage.is_dir() or stage.is_symlink()):
+                or not stage.is_dir() or linked_path(stage)):
             raise UpdateError("Incomplete rollback staging; original backup retained: " + str(backup))
         def safe_list(key):
             result = []
@@ -279,7 +287,7 @@ def recover_interrupted(base, progress=None, cleanup=None):
         def restore(source, target):
             # Journal paths may not cross reparse points or escape their roots.
             for p in (source, target, *source.parents, *target.parents):
-                if p.is_symlink() or getattr(p, "is_junction", lambda: False)():
+                if linked_path(p):
                     raise UpdateError("Linked recovery path; backup retained: " + str(p))
             target.parent.mkdir(parents=True, exist_ok=True)
             rename_with_retry(source, target, progress, cleanup=cleanup)
@@ -307,14 +315,14 @@ def run_update(base: Path, tag: str, progress=None, getter=fetch_latest_release,
     if not TAG_RE.fullmatch(tag):
         raise UpdateError("Invalid update tag.")
     base = base.resolve()
-    if not base.is_dir():
+    if not base.is_dir() or base == base.parent:
         raise UpdateError("Invalid game installation folder.")
     def cleanup():
         stop_install_processes(base, progress)
         stop_install_wsl(base, progress)
     recover_interrupted(base, progress, cleanup)
-    if not (base / "TheLastConnection.exe").is_file():
-        raise UpdateError("Invalid game installation folder.")
+    if not all((base / name).is_file() for name in REQUIRED[:2]):
+        raise UpdateError("Invalid game installation folder. Select the folder containing both game executables.")
     release = getter()
     if release["tag"] != tag:
         raise UpdateError("A newer release is available. Check for updates again.")
