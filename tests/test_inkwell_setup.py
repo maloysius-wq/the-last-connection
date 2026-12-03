@@ -157,6 +157,20 @@ class InkwellSetupTests(unittest.TestCase):
         self.assertEqual(result, ("Ubuntu-22.04", "/mnt/d/game/runtime"))
         install.assert_called_once_with("Ubuntu-22.04")
 
+    def test_insufficient_vram_stops_before_cuda_or_model_download(self):
+        with patch.object(inkwell_setup.runtime, "verify_bundle", return_value=self.base), \
+             patch.object(inkwell_setup.runtime, "available_distros", return_value=["Ubuntu-22.04"]), \
+             patch.object(inkwell_setup, "distro_initialized", return_value=True), \
+             patch.object(inkwell_setup.runtime, "wsl_gpu_snapshot", return_value=[{"index":0,"total_mib":6144,"used_mib":2048,"free_mib":4096}]), \
+             patch.object(inkwell_setup, "cuda_libraries_ready") as libraries, \
+             patch.object(inkwell_setup.runtime, "preflight") as preflight, \
+             patch.object(inkwell_setup, "_install_progress_dialog") as install:
+            with self.assertRaisesRegex(RuntimeError, "Not enough free NVIDIA GPU memory"):
+                inkwell_setup.prepare_inkwell(self.base)
+        libraries.assert_not_called()
+        preflight.assert_not_called()
+        install.assert_not_called()
+
     def test_declining_cuda_libraries_keeps_existing_configuration(self):
         with patch.object(inkwell_setup.runtime, "verify_bundle", return_value=self.base), \
              patch.object(inkwell_setup.runtime, "available_distros", return_value=["Ubuntu-22.04"]), \
