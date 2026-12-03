@@ -8,6 +8,13 @@ First-person psychological horror surveillance game. Player communicates with El
 
 ## Current status (read this before historical entries)
 
+### December 3: local Inkwell SIGILL and portable host CPU rebuild
+
+- User completed WSL2/Ubuntu setup, manually installed missing libgomp1 and libnccl2, cleared a leftover llama-server listener on 8877, and downloaded the checksum-verified Inkling model. Local log confirms GTX 1060 CUDA detection (compute 6.1), followed by illegal instruction/core dump before server ready. This does not prove the exact faulting instruction. No model redownload or driver changes indicated.
+- Original artifact build 46951601717 compiled ggml-cpu with -march=native. Candidate build 47166078129 at 66c54d48a576115a0c93edf67304afb0a580ee73 passed grammar, Python regressions, CUDA compilation and compile-flag audit. Explicit ggml CPU flags SSE4.2, F16C, FMA, BMI2, AVX, AVX2; native, AVX512, AVX-VNNI, AMX disabled; CUDA sm_61 unchanged. Artifact 15756718758 (132,674,979 bytes, SHA256 d7328ff6126b787ad7d6db761f19b97ea0f880ff9d0acff682545080a33b67ce) pinned in candidate Windows packaging. Diagnostic build ID updated. Actual hardware test still necessary; hosted CI cannot prove SIGILL resolved. Prior published release remains portable-5a1d0516a9465b0a673c0998099b799cce4f4a84 (main runs 47135488633 and 47135488601 SUCCESS). Verify candidate PR, main build and release before claiming availability.
+- Separate launcher reliability issues still open: WSL install result tracking, missing Linux runtime dependencies in automated setup, slow distro initialization false negative, leftover game-owned process detection and cleanup, more descriptive VRAM failure. Keep existing models, saves and voice; do not lower VRAM gate or kill arbitrary processes.
+
+
 ### December 3: guided Inkwell setup production publication and admission follow-up
 
 - **OFFICIAL RELEASE VERIFIED:** PR #76 merged at `1e46d6694c49fcd8e130e5aff7e6c19de06faaf3`. Main prototype validation 47128847088 and Windows build/publication 47128847066 both SUCCESS. Latest release `portable-1e46d6694c49fcd8e130e5aff7e6c19de06faaf3` is published against that exact commit, not draft or prerelease. ZIP 445,583,645 bytes, SHA256 `d375e8490842a4de851ca24f450fcf6eb7723cc7d768e351c64162ffd49dab11`; SHA256SUMS.txt 106 bytes, SHA256 `c8fa117a475e51f06d92eb32299ff9c756975875d1642aa5f09b29575f535150`. The December 2 first-run entry below is historical; its requested merge and publication are complete.
