@@ -7,6 +7,7 @@ import queue
 import threading
 from portable.runtime import (INKLING_PROFILE, INKLING_MODEL_FILENAME,
                               download_inkling_model, RuntimeSetupError)
+from portable.inkwell_setup import prepare_inkwell as prepare_inkwell_default
 
 
 def restore_previous_profile(config):
@@ -19,6 +20,7 @@ def restore_previous_profile(config):
             result["dialogue_profile"] = previous
     result["inkling_offer_seen"] = True
     result.pop("inkling_runtime", None)
+    result.pop("inkwell_distro", None)
     return result
 
 
@@ -61,8 +63,10 @@ def choose_upgrade(base, config, *, force=False, choose=None, install=None, prep
         try:
             if not has_inkwell:
                 raise RuntimeError("Experimental Inkwell runtime not installed.")
-            from portable.inkwell_runtime import choose_existing_distro
-            distro, _ = (prepare_inkwell or choose_existing_distro)(base, config.get("inkwell_distro"))
+            prepared = (prepare_inkwell or prepare_inkwell_default)(base, config.get("inkwell_distro"))
+            if prepared is None:
+                return dict(config)
+            distro, _ = prepared
         except Exception as exc:
             if report_error:
                 report_error(str(exc))
@@ -98,7 +102,7 @@ def model_choice_dialog(active, has_inkwell=False):
               "GPU performance is not yet validated; you can switch back.",
               wraplength=470, justify="center").pack(padx=20,pady=(0,14))
     if has_inkwell:
-        ttk.Button(root, text="Try Inkling + Inkwell (requires WSL2 CUDA 12)", command=lambda:finish("inkwell")).pack(pady=4)
+        ttk.Button(root, text="Try Inkling + Inkwell (guided WSL2 setup)", command=lambda:finish("inkwell")).pack(pady=4)
     ttk.Button(root, text="Try Inkling via native Windows Vulkan", command=lambda:finish("inkling")).pack(pady=4)
     ttk.Button(root, text="Use previous dialogue model", command=lambda:finish("previous")).pack(pady=4)
     ttk.Button(root, text="Not now", command=lambda:finish("cancel")).pack(pady=4)
