@@ -151,9 +151,9 @@ jobs:
         run: |
           $zip=Join-Path $env:RUNNER_TEMP 'inkwell-pinned.zip'
           $headers=@{ Authorization="Bearer $env:GH_TOKEN"; 'User-Agent'='TLC-CI'; Accept='application/vnd.github+json' }
-          Invoke-WebRequest -Uri 'https://api.github.com/repos/maloysius-wq/the-last-connection/actions/artifacts/15646290249/zip' -Headers $headers -OutFile $zip
+          Invoke-WebRequest -Uri 'https://api.github.com/repos/maloysius-wq/the-last-connection/actions/artifacts/15756718758/zip' -Headers $headers -OutFile $zip
           $hash=(Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne '6ac205e831e1e9b55cfdaf82fb9b7579bfb1402c41fb85cd474fc092eabf0cd9') { throw "Pinned runtime archive hash mismatch: $hash" }
+          if ($hash -ne 'd7328ff6126b787ad7d6db761f19b97ea0f880ff9d0acff682545080a33b67ce') { throw "Pinned runtime archive hash mismatch: $hash" }
           $target='dist/TheLastConnection/runtime/inkwell-patched'
           Expand-Archive -LiteralPath $zip -DestinationPath $target
           if (!(Test-Path "$target/inkwell" -PathType Leaf) -or !(Test-Path "$target/lib" -PathType Container)) { throw 'Unexpected artifact layout' }
