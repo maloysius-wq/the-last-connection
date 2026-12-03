@@ -8,6 +8,11 @@ First-person psychological horror surveillance game. Player communicates with El
 
 ## Current status (read this before historical entries)
 
+### December 3: Inkwell serial-prefill retest disconnect
+
+- User screenshot after PR #79: "Inkling did not pass its startup inference probe: Inkwell response rejected; no action authorized (Remote end closed connection without response)." This is HTTP transport failure, not proof of malformed model output, GPU OOM or the earlier EXL3 panic. Latest failed llama-server.log and launcher.log needed; no new local retry required to collect them. Do not claim root cause fixed. 
+- Separate candidate fix/inkwell-startup-isolation runs strict actual structured inference before voice initialization for Inkwell, then retains strict combined probe. Reports phase, process exit code, before/after GPU snapshots and transport reason to log; avoids lengthy Nano warmup if dialogue already fails. Preserves previous backend and voice preferences. Tests cover failed connection, process exit, valid response. No changes to model, cache budget, grammar, or runtime binary. PR #80 independently handles updater and Ubuntu readiness; check its exact-head CI and publish separately.
+
 ### December 3: GGUF-specific prefill panic identified
 
 - Latest user llama-server.log confirms the AVX2 build starts Inkwell with GTX 1060 CUDA, checksum verified, listens on 8877, then panics in runner.rs:6302:41 ("no entry found for key") during the first structured inference. Voice Nano CUDA ready after 145.047 s; structured probe failed after 2.125 s. Launcher falls back to Qwen. Upstream pinned source at that line indexes l.exl3[key] unconditionally in batched prefill, while serial projection dispatch explicitly supports GGUF via ggml MMQ. The bundled model is GGUF, not EXL3. 
