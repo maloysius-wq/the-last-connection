@@ -122,6 +122,9 @@ class InkwellTests(unittest.TestCase):
 
     def test_wsl_arguments_and_bounds(self):
         cmd=build_wsl_command("Ubuntu","/mnt/d/Game Folder/runtime/inkwell","/mnt/d/Game Folder/models/test.gguf",3584)
+        self.assertIn("INKWELL_NO_PREFILL=1", cmd[5])
+        self.assertIn("RUST_BACKTRACE=1", cmd[5])
+        self.assertNotIn("INKWELL_PREFILL_CHUNK=1024", cmd[5])
         self.assertEqual(cmd[:5],["wsl.exe","--distribution","Ubuntu","--exec","bash"])
         self.assertIn("/mnt/d/Game Folder/models/test.gguf",cmd)
         self.assertIn("3584",cmd)
