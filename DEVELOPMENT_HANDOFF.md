@@ -8,6 +8,13 @@ First-person psychological horror surveillance game. Player communicates with El
 
 ## Current status (read this before historical entries)
 
+### December 3: resilient updater and recovery helper
+
+- PR #79 published as portable-db7b31f1479512ab4fbe7934a614077b32312a1b, main validation 47201830192 and Windows publication 47201830111 SUCCESS. Local GGUF inference result after serial-prefill change not yet supplied.
+- User reports recurrent Windows update file locks requiring manual cleanup. Candidate branch fix/updater-owned-process-recovery replaces root-directory swap with verified managed-file transaction, leaves config/user_data/models/logs and unknown top-level entries in place, journals rollback and automatically rolls back interrupted updates for the same installation. Unique helper/stage/backup paths; per-install OS lock. Windows cleanup verifies executable location on the same process handle before termination, WSL cleanup matches exact Inkwell executable in running distros only. Never shuts down WSL, Explorer, unrelated processes, or disables antivirus. Retry and best-effort Restart Manager lock diagnostics. Legacy unbound backups retained rather than blindly deleted or restored. A standalone recovery updater asset with folder picker and SHA256 is published by future Windows release builds to bootstrap machines stuck on older helpers.
+- Tests include Windows process termination scope, open root, rollback, recovery, transient locks and existing preservation. Candidate requires exact-head CI, main release and real user update testing. Do not imply all Windows kernel/third-party locks can be forced safely. If rollback cannot restore, preserve journal and staging rather than deleting data. Old updater cannot gain new behavior until upgraded or new standalone helper is launched.
+
+
 ### December 3: GGUF-specific prefill panic identified
 
 - Latest user llama-server.log confirms the AVX2 build starts Inkwell with GTX 1060 CUDA, checksum verified, listens on 8877, then panics in runner.rs:6302:41 ("no entry found for key") during the first structured inference. Voice Nano CUDA ready after 145.047 s; structured probe failed after 2.125 s. Launcher falls back to Qwen. Upstream pinned source at that line indexes l.exl3[key] unconditionally in batched prefill, while serial projection dispatch explicitly supports GGUF via ggml MMQ. The bundled model is GGUF, not EXL3. 
