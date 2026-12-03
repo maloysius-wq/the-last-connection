@@ -351,11 +351,45 @@ def _show_error(message: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--base", required=True)
-    parser.add_argument("--tag", required=True)
+    parser.add_argument("--base")
+    parser.add_argument("--tag")
     parser.add_argument("--parent-pid", type=int, default=0)
     args = parser.parse_args()
+    if not args.base or not args.tag:
+        if os.name != "nt":
+            parser.error("--base and --tag are required")
+        import tkinter
+        from tkinter import filedialog, messagebox
+        chooser = tkinter.Tk()
+        chooser.withdraw()
+        try:
+            folder = args.base or filedialog.askdirectory(title="Select your The Last Connection installation", mustexist=True)
+            if not folder:
+                return 0
+            args.base = folder
+            args.tag = args.tag or fetch_latest_release()["tag"]
+            if not messagebox.askyesno("The Last Connection recovery updater",
+                "Install the latest verified update into:\n" + folder +
+                "\n\nAll processes running from this game installation will close. Saves, models and voice settings remain intact. Continue?"):
+                return 0
+        except Exception as exc:
+            messagebox.showerror("The Last Connection Update", str(exc))
+            return 1
+        finally:
+            chooser.destroy()
     base = Path(args.base).resolve()
+    if getattr(sys, "frozen", False) and Path(sys.executable).resolve().is_relative_to(base):
+        helper_dir = base.parent / (".TheLastConnection-updater-" + uuid.uuid4().hex)
+        helper_dir.mkdir()
+        helper = helper_dir / "TheLastConnectionUpdater.exe"
+        shutil.copy2(sys.executable, helper)
+        env = os.environ.copy()
+        env["TEMP"] = env["TMP"] = str(helper_dir)
+        # A PyInstaller onefile child must unpack independently.
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        subprocess.Popen([str(helper), "--base", str(base), "--tag", args.tag,
+                          "--parent-pid", str(os.getpid())], cwd=str(base.parent), env=env)
+        return 0
     # A manually started helper must not hold the game folder as its CWD.
     os.chdir(base.parent)
     log_path = base.parent / ".TheLastConnection-update.log"
