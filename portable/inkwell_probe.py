@@ -16,7 +16,7 @@ import uuid
 from urllib import request
 
 PINNED_RELEASE = "v0.1.3-tlc-grammar"
-BUILD_RUN = 46951601717
+BUILD_RUN = 47166078129
 MODEL_SHA256 = "2f953a44281cf861b19ccfdb2ce65f7648e1e92bda4af3729893604fd907c544"
 CAPS = (3584, 4096, 5120)
 SERVER_SCRIPT = r"""
