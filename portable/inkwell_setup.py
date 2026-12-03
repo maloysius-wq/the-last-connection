@@ -252,7 +252,7 @@ def prepare_inkwell(base, preferred=None):
         return None
 
     # Verify GPU passthrough before downloading CUDA packages or the 8.49 GB model.
-    runtime.wsl_gpu_snapshot(distro)
+    runtime.choose_cache_budget(runtime.wsl_gpu_snapshot(distro))
 
     if not cuda_libraries_ready(distro):
         if not messagebox.askyesno(
